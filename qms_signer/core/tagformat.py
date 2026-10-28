@@ -28,7 +28,7 @@ POLICY_PATH = ".qms/policy.yaml"
 # Message keys in the only order allowed.  Asset may repeat; Revision and
 # Asset appear only for documents in the approvals-v1 form.
 KEYS = (
-    "QMS-Signature", "Document", "Title", "Revision", "Path",
+    "Signature-Version", "Document", "Title", "Revision", "Path",
     "Canonical-Form", "Blob", "Content-SHA256", "Asset", "Role", "Meaning",
     "Statement", "Signer", "Signer-Id", "Forge-Account", "Signed-At",
     "Pull-Request", "Head-Commit", "Base-Commit", "Registry", "Policy",
@@ -156,7 +156,7 @@ def check_repo_path(path, what="Path"):
 
 def format_message(rec):
     """The record as message text, ending in a newline."""
-    lines = [("QMS-Signature", FORMAT_VERSION),
+    lines = [("Signature-Version", FORMAT_VERSION),
              ("Document", rec.document),
              ("Title", rec.title)]
     if rec.revision is not None:
@@ -237,8 +237,9 @@ def parse_message(text):
         else:
             v[key] = value
 
-    if v["QMS-Signature"] != FORMAT_VERSION:
-        raise FormatError(f"unsupported QMS-Signature {v['QMS-Signature']}")
+    version = v["Signature-Version"]
+    if version != FORMAT_VERSION:
+        raise FormatError(f"unsupported Signature-Version {version}")
     _match(DOC_ID, v["Document"], "Document")
     form = v["Canonical-Form"]
     if form not in CANONICAL_FORMS:

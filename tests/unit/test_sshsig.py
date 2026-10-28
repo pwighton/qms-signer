@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from qms_signer.core import sshsig
 
 NOW = datetime.now(timezone.utc)
-PAYLOAD = b"object abc\ntype blob\n\nQMS-Signature: 1\n"
+PAYLOAD = b"object abc\ntype blob\n\nSignature-Version: 1\n"
 
 
 def allowed(public, after="20260101000000Z", before=None, ns="git",
