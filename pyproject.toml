@@ -24,3 +24,4 @@ include = ["qms_signer*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["demo: needs a running demo (QMS_DEMO=native or compose)"]

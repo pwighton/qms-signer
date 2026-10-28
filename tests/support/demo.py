@@ -10,7 +10,6 @@ import copy
 import dataclasses
 import hashlib
 import os
-import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +27,8 @@ from qms_signer.core.tagformat import (Asset, SignatureRecord, SigTagName,
 from qms_signer.core import tablefill
 from qms_signer.core.trust import build_chain, pins_at
 from qms_signer.core.verify import document_for_fill, verify_ref
+
+from demo.seed.obsqms import fill_document_control, to_list_header
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HEADERS = FIXTURES / "obs-qms-headers"
@@ -92,37 +93,6 @@ REGISTRY = {
 
 def dump_yaml(data):
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True).encode()
-
-
-_OLD_CONTROL = re.compile(
-    r"\*\*Document Control\*\*\n\n"
-    r"\| Document ID \| Revision \| Effective date \|\n"
-    r"\|[-|]+\|\n"
-    r"\| (\S+) \| (.+?) \| (.+?) \|\n")
-
-
-def to_list_header(text):
-    """Converts an obs-qms header (commit 3783d21) to the Document Control
-    list.  The title comes from the front matter's subtitle `<ID>: <title>`,
-    or from `title:` for QM-001, as the demo's setup step will do."""
-    front = yaml.safe_load(text.split("---\n")[1])
-    m = _OLD_CONTROL.search(text)
-    doc_id, revision, effective = m.groups()
-    subtitle = str(front.get("subtitle", ""))
-    title = (subtitle.split(": ", 1)[1] if subtitle.startswith(doc_id + ": ")
-             else front["title"])
-    block = (f"**Document Control**\n\n- Document ID: {doc_id}\n"
-             f"- Title: {title}\n- Revision: {revision}\n"
-             f"- Effective date: {effective}\n")
-    return text[:m.start()] + block + text[m.end():]
-
-
-def fill_document_control(text, revision="1", effective="2026-11-02"):
-    """Replaces the 'assigned on release' placeholders in Document Control."""
-    for key, value in (("Revision", revision), ("Effective date", effective)):
-        text = re.sub(rf"^- {key}: _\(assigned on release\)_$",
-                      f"- {key}: {value}", text, count=1, flags=re.M)
-    return text
 
 
 def now():

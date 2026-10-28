@@ -5,7 +5,8 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1 and M2, the verifier and the checks of `main`.
+Status: milestones M1, M2 and D1: the verifier, the checks of `main`, and
+the demo infrastructure (`demo/README.md`).
 
 ## Setup
 

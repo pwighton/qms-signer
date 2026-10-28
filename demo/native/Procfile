@@ -1,0 +1,4 @@
+tsa: demo/native/run-tsa.sh
+mailpit: demo/native/run-mailpit.sh
+keycloak: demo/native/run-keycloak.sh
+forgejo: demo/native/run-forgejo.sh

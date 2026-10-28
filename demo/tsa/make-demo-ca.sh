@@ -6,7 +6,9 @@
 # Writes:
 #   root.pem           demo root certificate (copied into .qms/tsa-roots.pem)
 #   tsa-key.pem        TSA signing key, encrypted with the password below
-#   tsa-key.passwd     that password
+#   tsa-key.passwd     that password: $TSA_KEY_PASSWORD if set (the TSA
+#                      container has no shell to read it from a file),
+#                      otherwise a random one
 #   tsa-cert.pem       TSA certificate
 #   chain.pem          TSA certificate followed by the root, for
 #                      timestamp-server --certificate-chain-path
@@ -56,7 +58,11 @@ openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/root-key.pem"
 openssl req -new -x509 -key "$tmp/root-key.pem" -config "$tmp/root.cnf" \
     -days 3650 -sha256 -out root.pem
 
-openssl rand -hex 24 > tsa-key.passwd
+if [[ -n "${TSA_KEY_PASSWORD:-}" ]]; then
+    printf "%s\n" "$TSA_KEY_PASSWORD" > tsa-key.passwd
+else
+    openssl rand -hex 24 > tsa-key.passwd
+fi
 chmod 600 tsa-key.passwd
 openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/tsa-key-plain.pem"
 openssl pkcs8 -topk8 -in "$tmp/tsa-key-plain.pem" -v2 aes-256-cbc \

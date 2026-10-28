@@ -1,0 +1,80 @@
+# The qms-signer demo
+
+Status: milestone D1.  The infrastructure and the setup step run; signing
+arrives with milestones M3 to M5.  The walkthrough, `DEMO.md`, comes in D3.
+
+What you get: a Forgejo with the obs-qms repository, whose `main` holds
+only the `.qms/` files (the genesis commit), and pull request #1, "First
+release of the QMS", holding QM-001 and SOP-001 to SOP-016.  People log in
+to Forgejo through Keycloak, the demo's "university login".
+
+| Person | Login | Password | Role in the demo |
+|---|---|---|---|
+| Alice Smith | alice | alice-demo | Author |
+| Bob Jones | bob | bob-demo | Approver (director) |
+| Carol Diaz | carol | carol-demo | QA Representative; the only one who may merge |
+| Dave Lee | dave | dave-demo | Approver of SOPs (a substitute for Bob) |
+| Mallory Grey | mallory | mallory-demo | Write access, no signing rights |
+
+Forgejo's site admin is `qms-admin` / `qms-admin-demo-1`, a local account
+used only by setup and the tamper scripts.  All passwords and secrets here
+and in `.env` are for the demo only.
+
+## With Docker
+
+From this folder:
+
+```
+docker compose up -d
+docker compose logs -f setup      # wait for "setup: done"
+```
+
+Then open http://forgejo.localhost:3000 and log in with "Sign in with
+keycloak".  Mailpit, which catches every email, is at
+http://mail.localhost:8025; Keycloak at http://keycloak.localhost:8080.
+`docker compose down -v` deletes everything.
+
+To check D1's exit conditions from the qms-signer folder:
+
+```
+docker compose -f demo/docker-compose.yml cp setup:/state/pins.toml /tmp/pins.toml
+QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
+    .venv/bin/python -m pytest -q tests/e2e -m demo
+```
+
+## Without Docker (native mode)
+
+Needs the components downloaded in Phase 0 under `~/.local/opt`
+(`docs/phase0.md`).  From the qms-signer folder:
+
+```
+.venv/bin/honcho -f demo/native/Procfile -d . start    # in one terminal
+demo/native/setup.sh                                   # in another
+QMS_DEMO=native .venv/bin/python -m pytest -q tests/e2e -m demo
+```
+
+Everything is on `localhost`: Forgejo on port 3000, Keycloak 8080,
+Mailpit 8025, the TSA 3004.  Stop with Ctrl-C;
+`demo/native/reset.sh` deletes the state.
+
+## What the setup step does
+
+`python -m demo.seed` (in the `setup` container, or `demo/native/setup.sh`):
+
+1. waits for Forgejo, Keycloak and the TSA;
+2. creates the Forgejo accounts and the bot's token;
+3. creates the organization `demo-institute`, the repository `obs-qms`
+   and the teams `writers`, `qa` and `bots`;
+4. generates the service's SSH signing key;
+5. pushes `main` with the `.qms/` files (policy, signer registry with each
+   person's Forgejo account number and Keycloak ID, the service key, the
+   TSA root): the genesis commit;
+6. pushes `first-release` with the 17 documents from `obs-qms.bundle`
+   (obs-qms at 3783d21), each Document Control table converted to the list
+   and revision 1 filled in, and opens pull request #1 as Alice;
+7. protects the `sig/`, `ts/` and `audit/` tags (only the bot) and `main`
+   (status `qms/signatures`, up to date, only `qa` merges);
+8. adds the webhook and the OAuth2 application for the signing service;
+9. writes qms-signer's `config.toml` and the genesis `pins.toml`.
+
+It is safe to run twice: a marker file makes the second run stop at once.

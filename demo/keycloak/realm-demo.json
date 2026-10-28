@@ -1,0 +1,101 @@
+{
+  "realm": "demo",
+  "displayName": "Demo university login",
+  "enabled": true,
+  "sslRequired": "none",
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "permanentLockout": false,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 300,
+  "eventsEnabled": true,
+  "eventsListeners": ["jboss-logging", "email"],
+  "smtpServer": {
+    "host": "${QMS_SMTP_HOST:mailpit}",
+    "port": "${QMS_SMTP_PORT:1025}",
+    "from": "login@demo.localhost",
+    "fromDisplayName": "Demo university login"
+  },
+  "users": [
+    {"id": "0a11ce00-0000-4000-8000-000000000001", "username": "alice",
+     "email": "alice@demo.localhost", "emailVerified": true,
+     "firstName": "Alice", "lastName": "Smith", "enabled": true,
+     "credentials": [{"type": "password", "value": "alice-demo",
+                      "temporary": false}]},
+    {"id": "0b0b0000-0000-4000-8000-000000000002", "username": "bob",
+     "email": "bob@demo.localhost", "emailVerified": true,
+     "firstName": "Bob", "lastName": "Jones", "enabled": true,
+     "credentials": [{"type": "password", "value": "bob-demo",
+                      "temporary": false}]},
+    {"id": "0ca201e0-0000-4000-8000-000000000003", "username": "carol",
+     "email": "carol@demo.localhost", "emailVerified": true,
+     "firstName": "Carol", "lastName": "Diaz", "enabled": true,
+     "credentials": [{"type": "password", "value": "carol-demo",
+                      "temporary": false}]},
+    {"id": "0da7e000-0000-4000-8000-000000000004", "username": "dave",
+     "email": "dave@demo.localhost", "emailVerified": true,
+     "firstName": "Dave", "lastName": "Lee", "enabled": true,
+     "credentials": [{"type": "password", "value": "dave-demo",
+                      "temporary": false}]},
+    {"id": "0bad0000-0000-4000-8000-000000000005", "username": "mallory",
+     "email": "mallory@demo.localhost", "emailVerified": true,
+     "firstName": "Mallory", "lastName": "Grey", "enabled": true,
+     "credentials": [{"type": "password", "value": "mallory-demo",
+                      "temporary": false}]}
+  ],
+  "clients": [
+    {
+      "clientId": "forgejo",
+      "name": "Forgejo (everyday login)",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${QMS_FORGEJO_CLIENT_SECRET:forgejo-demo-secret}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${QMS_FORGEJO_URL:http://forgejo.localhost:3000}/user/oauth2/keycloak/callback"
+      ]
+    },
+    {
+      "clientId": "qms-signer-oidc",
+      "name": "qms-signer (forced login for signing, OIDC)",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${QMS_SIGNER_OIDC_SECRET:qms-signer-oidc-demo-secret}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${QMS_SIGNER_URL:http://signer.localhost:8000}/auth/oidc/callback"
+      ],
+      "attributes": {"pkce.code.challenge.method": "S256"}
+    },
+    {
+      "clientId": "qms-signer-saml",
+      "name": "qms-signer (forced login for signing, SAML)",
+      "protocol": "saml",
+      "redirectUris": [
+        "${QMS_SIGNER_URL:http://signer.localhost:8000}/auth/saml/acs"
+      ],
+      "attributes": {
+        "saml.assertion.signature": "true",
+        "saml.server.signature": "true",
+        "saml.client.signature": "false",
+        "saml.authnstatement": "true",
+        "saml_assertion_consumer_url_post": "${QMS_SIGNER_URL:http://signer.localhost:8000}/auth/saml/acs",
+        "saml_name_id_format": "persistent"
+      },
+      "protocolMappers": [
+        {
+          "name": "kc_user_id",
+          "protocol": "saml",
+          "protocolMapper": "saml-user-property-mapper",
+          "config": {
+            "user.attribute": "id",
+            "attribute.name": "kc_user_id",
+            "attribute.nameformat": "Basic"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+# The qms-signer demo.  From this folder:
+#
+#     docker compose up -d
+#     docker compose logs -f setup      # wait for "setup: done"
+#
+# Browsers: Forgejo http://forgejo.localhost:3000, Keycloak
+# http://keycloak.localhost:8080, Mailpit http://mail.localhost:8025.
+# `docker compose down -v` deletes everything.  The published ports are
+# reachable from your network while the demo runs.
+#
+# The signing service (signer-web, signer-worker) is added in milestone M3.
+
+name: qms-demo
+
+x-signer-image: &signer-image
+  image: qms-signer:demo
+  build:
+    context: ..
+    args:
+      PYTHON_IMAGE: ${PYTHON_IMAGE}
+
+services:
+  keycloak:
+    image: ${KEYCLOAK_IMAGE}
+    command: ["start-dev", "--import-realm", "--http-port=8080",
+              "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: kc-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      # The issuer and browser pages use the public name; containers fetch
+      # tokens and keys at http://keycloak:8080 (Phase 0, address split).
+      KC_HOSTNAME: http://keycloak.localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      QMS_FORGEJO_CLIENT_SECRET: ${QMS_FORGEJO_CLIENT_SECRET}
+      QMS_SIGNER_OIDC_SECRET: ${QMS_SIGNER_OIDC_SECRET}
+    volumes:
+      - ./keycloak/realm-demo.json:/opt/keycloak/data/import/realm-demo.json:ro
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  forgejo:
+    image: ${FORGEJO_IMAGE}
+    # The first-start script runs the image's own setup, creates the site
+    # admin and the Keycloak login source, then starts Forgejo.
+    entrypoint: ["/usr/bin/dumb-init", "--", "/bin/sh",
+                 "/demo/first-start.sh"]
+    environment:
+      FORGEJO__server__ROOT_URL: http://forgejo.localhost:3000/
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__server__START_SSH_SERVER: "false"
+      FORGEJO__server__LFS_START_SERVER: "false"
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__repository__DEFAULT_BRANCH: main
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__security__SECRET_KEY: ${FORGEJO_SECRET_KEY}
+      FORGEJO__security__INTERNAL_TOKEN: ${FORGEJO_INTERNAL_TOKEN}
+      FORGEJO__oauth2__ENABLED: "true"
+      FORGEJO__oauth2__JWT_SECRET: ${FORGEJO_JWT_SECRET}
+      FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION: "true"
+      FORGEJO__oauth2_client__USERNAME: preferred_username
+      FORGEJO__oauth2_client__ACCOUNT_LINKING: auto
+      FORGEJO__service__ENABLE_BASIC_AUTHENTICATION: "true"
+      FORGEJO__service__DISABLE_REGISTRATION: "false"
+      FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION: "true"
+      FORGEJO__webhook__ALLOWED_HOST_LIST: private
+      FORGEJO__actions__ENABLED: "false"
+      FORGEJO__packages__ENABLED: "false"
+      QMS_ADMIN_USER: ${QMS_ADMIN_USER}
+      QMS_ADMIN_PASSWORD: ${QMS_ADMIN_PASSWORD}
+      QMS_FORGEJO_CLIENT_SECRET: ${QMS_FORGEJO_CLIENT_SECRET}
+      QMS_KEYCLOAK_DISCOVERY: http://keycloak:8080/realms/demo/.well-known/openid-configuration
+    volumes:
+      - forgejo-data:/var/lib/gitea
+      - ./forgejo/first-start.sh:/demo/first-start.sh:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  tsa-init:
+    <<: *signer-image
+    command: ["bash", "/app/demo/tsa/make-demo-ca.sh", "/tsa"]
+    environment:
+      TSA_KEY_PASSWORD: ${TSA_KEY_PASSWORD}
+    volumes:
+      - tsa-keys:/tsa
+
+  tsa:
+    image: ${TSA_IMAGE}
+    # The image has no shell; it runs as user 1000 to read the key that
+    # tsa-init made.
+    user: "1000:1000"
+    command: ["timestamp-server", "serve", "--host=0.0.0.0", "--port=3004",
+              "--timestamp-signer=file",
+              "--file-signer-key-path=/tsa/tsa-key.pem",
+              "--file-signer-passwd=${TSA_KEY_PASSWORD}",
+              "--certificate-chain-path=/tsa/chain.pem",
+              "--disable-ntp-monitoring"]
+    volumes:
+      - tsa-keys:/tsa:ro
+    depends_on:
+      tsa-init:
+        condition: service_completed_successfully
+
+  mailpit:
+    image: ${MAILPIT_IMAGE}
+    ports:
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  setup:
+    <<: *signer-image
+    command: ["python", "-m", "demo.seed"]
+    environment:
+      QMS_ADMIN_USER: ${QMS_ADMIN_USER}
+      QMS_ADMIN_PASSWORD: ${QMS_ADMIN_PASSWORD}
+      QMS_SIGNER_OIDC_SECRET: ${QMS_SIGNER_OIDC_SECRET}
+      QMS_PR_SWEEP_S: ${QMS_PR_SWEEP_S}
+      QMS_MAIN_CHECK_S: ${QMS_MAIN_CHECK_S}
+    volumes:
+      - signer-state:/state
+      - tsa-keys:/tsa:ro
+    depends_on:
+      forgejo:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      tsa:
+        condition: service_started
+
+volumes:
+  forgejo-data:
+  tsa-keys:
+  signer-state:
