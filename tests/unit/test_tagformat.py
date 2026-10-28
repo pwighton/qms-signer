@@ -42,6 +42,25 @@ def test_round_trip():
     assert parse_message(text) == rec
 
 
+def test_forgejo_password_records_whether_a_code_was_entered():
+    for otp in ("yes", "no"):
+        rec = record(auth_method="forgejo", auth_subject="user_id=9",
+                     auth_evidence=f"none; otp_supplied={otp}")
+        assert parse_message(format_message(rec)) == rec
+
+
+@pytest.mark.parametrize("method, evidence", [
+    ("forgejo", "sha256:" + "3" * 64),  # no reply to fingerprint
+    ("forgejo", "none"),  # must say whether a code was entered
+    ("forgejo", "none; otp_supplied=maybe"),
+    ("oidc", "none; otp_supplied=yes"),  # OIDC always has a reply
+    ("saml", "none"),
+])
+def test_evidence_must_suit_the_method(method, evidence):
+    with pytest.raises(FormatError, match="Auth-Evidence"):
+        format_message(record(auth_method=method, auth_evidence=evidence))
+
+
 def test_whole_file_round_trip():
     rec = record(document="QMS-SIGNERS", title="Signer registry",
                  revision=None, path=".qms/signers.yaml",

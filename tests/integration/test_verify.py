@@ -216,6 +216,20 @@ def test_auth_subject_must_be_the_signer(demo):
     assert_error(demo.document(SOP_002), "Auth-Subject is not one of")
 
 
+def test_forgejo_password_signature(demo):
+    demo.sign(SOP_002, "p-bob", "Approver", overrides={
+        "auth_method": "forgejo", "auth_subject": "user_id=9",
+        "auth_evidence": "none; otp_supplied=yes"})
+    demo.sign(SOP_002, "p-carol", "QA Representative", overrides={
+        "auth_method": "forgejo", "auth_subject": "user_id=9",  # Bob's
+        "auth_evidence": "none; otp_supplied=no"})
+    doc = demo.document(SOP_002)
+    bob, carol = sorted(doc.signatures, key=lambda s: s.person_id)
+    assert bob.valid, bob.errors
+    assert not carol.valid
+    assert_error(doc, "Auth-Subject is not one of")
+
+
 def test_auth_method_must_be_allowed(make_demo):
     demo = make_demo(policy={**POLICY, "methods_allowed": ["saml"]})
     demo.sign(SOP_002, "p-bob", "Approver")

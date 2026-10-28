@@ -49,7 +49,11 @@ _FORGE = re.compile(r"(\S+); id=([0-9]+)")
 _ASSET = re.compile(r"(\S+) ([0-9a-f]{40}) sha256:([0-9a-f]{64})")
 _INTENT = re.compile(r"([0-9a-f]{8,64}); batch=([0-9]+)/([0-9]+)")
 _SERVICE = re.compile(r"qms-signer (\S+); key=(SHA256:[A-Za-z0-9+/]{43})")
-_EVIDENCE = re.compile(r"none|sha256:[0-9a-f]{64}")
+# OIDC and SAML: a fingerprint of the identity provider's signed reply.  The
+# Forgejo password method has no third-party evidence; it records only
+# whether a two-factor code was entered.
+_EVIDENCE_IDP = re.compile(r"sha256:[0-9a-f]{64}")
+_EVIDENCE_FORGEJO = re.compile(r"none; otp_supplied=(yes|no)")
 _URL = re.compile(r"https?://\S+")
 _BAD_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 
@@ -264,7 +268,8 @@ def parse_message(text):
                     v["Policy"], "Policy")
     if v["Auth-Method"] not in AUTH_METHODS:
         raise FormatError(f"unknown Auth-Method {v['Auth-Method']!r}")
-    _match(_EVIDENCE, v["Auth-Evidence"], "Auth-Evidence")
+    _match(_EVIDENCE_FORGEJO if v["Auth-Method"] == "forgejo"
+           else _EVIDENCE_IDP, v["Auth-Evidence"], "Auth-Evidence")
     intent = _match(_INTENT, v["Intent"], "Intent")
     k, n = int(intent[2]), int(intent[3])
     if not 1 <= k <= n:
