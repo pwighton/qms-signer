@@ -114,6 +114,7 @@ def person(pid="p-x", uid=99, **extra):
     ([person(roles=[{"role": "Author", "kinds": ["sop"]},
                     {"role": "Author", "kinds": ["qm"]}])], "twice"),
     ([person(nickname="x")], "unknown keys"),
+    ([person(legal_name="Alice | Smith")], r"may not contain '\|'"),
     ([person(id="P X")], "not allowed"),
 ])
 def test_registry_errors(people, error):

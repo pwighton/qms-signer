@@ -390,9 +390,13 @@ def parse_registry(data):
             roles[role] = frozenset(kinds)
         valid_from = _time(spec["valid_from"], f"{what}.valid_from")
         valid_until = _time(spec.get("valid_until"), f"{what}.valid_until")
+        legal_name = _str(spec["legal_name"], f"{what}.legal_name")
+        if "|" in legal_name:
+            # The name is written into an Approvals table cell.
+            raise PolicyError(f"{what}.legal_name may not contain '|'")
         people[pid] = Person(
             id=pid,
-            legal_name=_str(spec["legal_name"], f"{what}.legal_name"),
+            legal_name=legal_name,
             email=_str(spec["email"], f"{what}.email", _EMAIL),
             forge_user_id=uid,
             forge_username=_str(spec["forge"]["username"],

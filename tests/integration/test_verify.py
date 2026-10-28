@@ -15,7 +15,7 @@ from qms_signer.core.tagformat import (SigTagName, build_tag_payload,
                                        format_token_message)
 from qms_signer.core.verify import TrustSet
 from tests.support.demo import (FIXTURES, POLICY, QM_001, SOP_002, TAGGER,
-                                dump_yaml, now, registry_with)
+                                dump_yaml, now, registry_with, to_list_header)
 
 SIGNERS = (("p-alice", "Author"), ("p-bob", "Approver"),
            ("p-carol", "QA Representative"))
@@ -324,7 +324,7 @@ def test_one_row_per_person(make_demo):
 
 
 def test_placeholder_revision_may_not_be_signed(demo):
-    text = (FIXTURES / "obs-qms" / SOP_002).read_text()  # placeholders
+    text = to_list_header((FIXTURES / "obs-qms" / SOP_002).read_text())
     demo.commit({SOP_002: text}, "Back to placeholders")
     sign_all(demo)
     doc = demo.document(SOP_002)
@@ -353,8 +353,8 @@ def test_two_files_with_one_document_id(demo):
 def test_a_document_id_cannot_act_as_a_wildcard(demo):
     sign_all(demo)
     # The same content under another file name, claiming ID "SOP-00*".
-    text = (demo.path / SOP_002).read_text().replace("| SOP-002 |",
-                                                     "| SOP-00* |", 1)
+    text = (demo.path / SOP_002).read_text().replace(
+        "- Document ID: SOP-002", "- Document ID: SOP-00*", 1)
     demo.commit({"SOP-003--Wildcard.md": text}, "Wildcard ID")
     doc = demo.document("SOP-003--Wildcard.md")
     assert doc.signatures == [] and not doc.complete

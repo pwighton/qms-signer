@@ -1,19 +1,18 @@
 """Controlled documents: header fields, the Approvals table, the canonical
 form, and the files a document embeds.
 
-The obs-qms header is YAML front matter followed by a Document Control table
-and an Approvals table, all before the first `## ` heading.  The canonical
-form `approvals-v1` is the file with the Name and Signature/Date cells of
-each Approvals row blanked to two spaces; nothing else changes, byte for
-byte.  Files in `.qms/` are signed whole (`whole-file`).
+The header is a Document Control list (ID, title, revision, effective date)
+and an Approvals table, both before the first `## ` heading.  Front matter,
+which pandoc uses, is not read.  The canonical form `approvals-v1` is the
+file with the Name and Signature/Date cells of each Approvals row blanked to
+two spaces; nothing else changes, byte for byte.  Files in `.qms/` are
+signed whole (`whole-file`).
 """
 
 import hashlib
 import posixpath
 import re
 from dataclasses import dataclass, field
-
-import yaml
 
 from .errors import DocumentError
 from .tagformat import APPROVALS_V1, WHOLE_FILE
@@ -22,7 +21,7 @@ PLACEHOLDER = "_(assigned on release)_"
 APPROVALS_MARK = "**Approvals**"
 APPROVALS_HEADER = ["Role", "Name", "Signature / Date"]
 CONTROL_MARK = "**Document Control**"
-CONTROL_HEADER = ["Document ID", "Revision", "Effective date"]
+CONTROL_ITEMS = ("Document ID", "Title", "Revision", "Effective date")
 
 # The four configuration files: fixed IDs and titles, kind qms-config.
 CONFIG_KIND = "qms-config"
@@ -104,31 +103,29 @@ def _table_after(lines, mark_index, end):
     return start, i
 
 
-def _front_matter(lines):
-    if not lines or lines[0].rstrip("\r\n") != "---":
-        return {}
-    for i in range(1, len(lines)):
-        if lines[i].rstrip("\r\n") == "---":
-            try:
-                data = yaml.safe_load("".join(lines[1:i])) or {}
-            except yaml.YAMLError as e:
-                raise DocumentError(f"front matter: {e}") from None
-            if not isinstance(data, dict):
-                raise DocumentError("front matter is not a mapping")
-            return data
-    raise DocumentError("front matter is not closed")
-
-
-def _title(front, doc_id):
-    """`subtitle: "SOP-002: Title"` gives the title; else `title:`."""
-    subtitle = str(front.get("subtitle") or "").strip()
-    prefix = f"{doc_id}: "
-    if subtitle.startswith(prefix) and subtitle[len(prefix):].strip():
-        return subtitle[len(prefix):].strip()
-    title = str(front.get("title") or "").strip()
-    if not title:
-        raise DocumentError("no title in the front matter")
-    return title
+def _control_list(lines, mark_index, end):
+    """The four Document Control items, in order, as their values."""
+    expected = ", ".join(f"'- {k}: '" for k in CONTROL_ITEMS)
+    i = mark_index + 1
+    while i < end and not lines[i].strip():
+        i += 1
+    items = []
+    while i < end and lines[i].startswith("- "):
+        items.append((i, lines[i].rstrip("\r\n")))
+        i += 1
+    if len(items) != len(CONTROL_ITEMS):
+        raise DocumentError(
+            f"line {mark_index + 1}: Document Control must be the list "
+            f"{expected}, found {len(items)} list items")
+    values = []
+    for (i, line), key in zip(items, CONTROL_ITEMS):
+        prefix = f"- {key}: "
+        value = line[len(prefix):].strip() if line.startswith(prefix) else ""
+        if not value:
+            raise DocumentError(
+                f"line {i + 1}: expected '{prefix}<value>', found {line!r}")
+        values.append(value)
+    return values
 
 
 def _assets(path, text):
@@ -162,24 +159,15 @@ def parse_document(path, content):
 
 
 def _parse(path, text, lines):
-    front = _front_matter(lines)
     end = next((i for i, line in enumerate(lines) if line.startswith("## ")),
                len(lines))
 
     controls = [i for i in range(end) if lines[i].strip() == CONTROL_MARK]
     if len(controls) != 1:
         raise DocumentError(
-            f"expected one Document Control table, found {len(controls)}")
-    start, stop = _table_after(lines, controls[0], end)
-    if _cells(lines[start], start + 1) != CONTROL_HEADER:
-        raise DocumentError("Document Control table has the wrong header")
-    data = lines[start + 2:stop]
-    if len(data) != 1:
-        raise DocumentError("Document Control table must have one data row")
-    cells = _cells(data[0], start + 3)
-    if len(cells) != 3:
-        raise DocumentError("Document Control row must have three cells")
-    doc_id, revision, effective = cells
+            f"expected one Document Control list, found {len(controls)}")
+    doc_id, title, revision, effective = _control_list(lines, controls[0],
+                                                       end)
 
     marks = [i for i in range(end) if lines[i].strip() == APPROVALS_MARK]
     if len(marks) != 1:
@@ -218,7 +206,7 @@ def _parse(path, text, lines):
         path=path,
         canonical_form=APPROVALS_V1,
         doc_id=doc_id,
-        title=_title(front, doc_id),
+        title=title,
         canonical="".join(canonical_lines).encode("utf-8"),
         revision=revision,
         effective_date=effective,

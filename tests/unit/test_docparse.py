@@ -3,14 +3,14 @@ import pytest
 from qms_signer.core.docparse import (PLACEHOLDER, config_document,
                                       parse_document)
 from qms_signer.core.errors import DocumentError
-from tests.support.demo import HEADERS, fill_document_control
+from tests.support.demo import HEADERS, fill_document_control, to_list_header
 
 ALL = sorted(p.name for p in HEADERS.glob("*.md"))
 SOP_002 = "SOP-002--Document_and_Records_Controls_Procedure.md"
 
 
 def text(name=SOP_002, filled=True):
-    t = (HEADERS / name).read_text()
+    t = to_list_header((HEADERS / name).read_text())
     return fill_document_control(t) if filled else t
 
 
@@ -21,7 +21,8 @@ def parse(t, path=SOP_002):
 def test_all_seventeen_headers_parse():
     assert len(ALL) == 17
     for name in ALL:
-        doc = parse_document(name, (HEADERS / name).read_bytes())
+        converted = text(name, filled=False)
+        doc = parse_document(name, converted.encode())
         assert name.startswith(doc.doc_id + "--")
         assert [r.role for r in doc.rows] == ["Author", "Approver",
                                               "QA Representative"]
@@ -30,7 +31,51 @@ def test_all_seventeen_headers_parse():
         assert doc.unsignable_reasons() == ["Revision is not filled in",
                                             "Effective date is not filled in"]
         # Blank tables are already in canonical form.
-        assert doc.canonical == (HEADERS / name).read_bytes()
+        assert doc.canonical == converted.encode()
+
+
+def test_the_old_document_control_table_is_refused():
+    raw = (HEADERS / SOP_002).read_text()  # obs-qms at 3783d21
+    with pytest.raises(DocumentError, match="Document Control must be the "
+                                            "list"):
+        parse(raw)
+
+
+CONTROL = ("- Document ID: SOP-002\n"
+           "- Title: Document and Records Controls Procedure\n"
+           "- Revision: 1\n"
+           "- Effective date: 2026-11-02\n")
+
+
+@pytest.mark.parametrize("block, error", [
+    (CONTROL.replace("- Title: Document and Records Controls Procedure\n",
+                     ""), "found 3 list items"),
+    (CONTROL + "- Owner: QA\n", "found 5 list items"),
+    ("- Title: Document and Records Controls Procedure\n"
+     "- Document ID: SOP-002\n- Revision: 1\n- Effective date: 2026-11-02\n",
+     "expected '- Document ID: <value>'"),
+    (CONTROL.replace("- Title: Document and Records Controls Procedure",
+                     "- Title:   "), "expected '- Title: <value>'"),
+    (CONTROL.replace("- Title:", "* Title:"), "found 1 list items"),
+    (CONTROL.replace("- Revision:", "- Rev:"), "expected '- Revision: "),
+])
+def test_document_control_list_rules(block, error):
+    with pytest.raises(DocumentError, match=error):
+        parse(text().replace(CONTROL, block))
+
+
+def test_any_title_fits():
+    title = "Validation: Data | Integrity, Management (and more)"
+    doc = parse(text().replace(
+        "- Title: Document and Records Controls Procedure",
+        f"- Title: {title}"))
+    assert doc.title == title
+
+
+def test_front_matter_is_not_read():
+    t = text().replace('subtitle: "SOP-002: Document and Records Controls '
+                       'Procedure"', 'subtitle: "Something else"')
+    assert parse(t).title == "Document and Records Controls Procedure"
 
 
 def test_titles():
