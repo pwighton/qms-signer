@@ -5,7 +5,7 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestone M1, the verifier core.
+Status: milestones M1 and M2, the verifier and the checks of `main`.
 
 ## Setup
 
@@ -24,17 +24,29 @@ The verifier also needs `git`, `ssh-keygen` and `openssl` on `PATH`
 ## Use
 
 ```
-qms-verify --repo PATH ref [REV]        every controlled document at REV
-qms-verify --repo PATH tag sig/...      one signature tag
+qms-verify ref [REV]            every controlled document at REV
+qms-verify tag TAG              one signature tag
+qms-verify report [REV]         the signature report (--doc, --history, -o)
+qms-verify fill PATH            write the Approvals table from signatures
+qms-verify clear PATH           blank the Name and Signature/Date cells
+qms-verify trust [REV]          the chain of changes to the .qms/ files
+qms-verify trust --init [REV]   genesis pins for the .qms/ files at REV
 ```
 
-Add `--json` for machine-readable output.  Exit status: 0 when everything
-checks out, 1 when something does not, 2 for usage errors.
+Common options: `--repo PATH`, `--json`, and `--pins FILE` (or the
+`QMS_VERIFY_PINS` variable) naming the genesis pins.  `ref --signatures-only`
+skips the Approvals table check, as on a pull request still collecting
+signatures.  Exit status: 0 when everything checks out, 1 when something
+does not, 2 for usage or configuration errors.
 
-Until milestone M2, the versions of the `.qms/` files that the verifier
-trusts are taken from the ref's own history (the output says so), or from
-`--trust-file`.  M2 replaces this with the genesis pin and the chain of
-signed changes.
+The pins are the genesis commit and the blob IDs of the four `.qms/` files,
+as approved in the genesis record; keep the file outside the repository.
+From there the verifier believes a change to a `.qms/` file only if it was
+signed under the versions in force before it.  `--trust-history` trusts the
+ref's own history instead, for development only, and says so.
+
+The report is Markdown (or JSON); any Markdown tool can convert it, and
+qms-signer itself never calls one.
 
 ## Tests
 

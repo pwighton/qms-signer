@@ -25,7 +25,9 @@ from qms_signer.core.policy import parse_policy, parse_registry
 from qms_signer.core.tagformat import (Asset, SignatureRecord, SigTagName,
                                        build_tag_payload, format_message,
                                        format_token_message)
-from qms_signer.core.verify import verify_ref
+from qms_signer.core import tablefill
+from qms_signer.core.trust import build_chain, pins_at
+from qms_signer.core.verify import document_for_fill, verify_ref
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HEADERS = FIXTURES / "obs-qms-headers"
@@ -234,6 +236,7 @@ class DemoRepo:
             files["media/qm-fig1.png"] = (
                 FIXTURES / "obs-qms/media/qm-fig1.png").read_bytes()
         demo.commit(files, "Initial")
+        demo.pins = pins_at(demo.repo, demo.head)  # the genesis record
         return demo
 
     def commit(self, files, message):
@@ -252,27 +255,63 @@ class DemoRepo:
     def blob(self, path, rev="HEAD"):
         return self.git("rev-parse", f"{rev}:{path}")
 
+    def chain(self, rev="HEAD"):
+        return build_chain(self.repo, rev, self.pins)
+
+    def in_force(self, rev="HEAD"):
+        """The .qms/ blob IDs in force at rev, by the trust chain."""
+        return self.chain(rev).current
+
     def policy(self, rev="HEAD"):
-        return parse_policy(self.repo.cat_blob(self.blob(".qms/policy.yaml",
-                                                         rev)))
+        return parse_policy(self.repo.cat_blob(
+            self.in_force(rev)[".qms/policy.yaml"]))
 
     def registry(self, rev="HEAD"):
         return parse_registry(self.repo.cat_blob(
-            self.blob(".qms/signers.yaml", rev)))
+            self.in_force(rev)[".qms/signers.yaml"]))
 
-    def sign(self, path, person_id, role, *, signer=None, **kw):
-        """Signs `path` at HEAD with the registry and policy at HEAD."""
+    def sign(self, path, person_id, role, *, signer=None, config_rev="HEAD",
+             **kw):
+        """Signs `path` at HEAD under the configuration in force at
+        `config_rev`, as the service would."""
+        blobs = self.in_force(config_rev)
         return (signer or self.signer).sign(
-            self.repo, self.head, path, self.registry().people[person_id],
-            role, policy=self.policy(),
-            policy_blob=self.blob(".qms/policy.yaml"),
-            registry_blob=self.blob(".qms/signers.yaml"), **kw)
+            self.repo, self.head, path,
+            self.registry(config_rev).people[person_id], role,
+            policy=self.policy(config_rev),
+            policy_blob=blobs[".qms/policy.yaml"],
+            registry_blob=blobs[".qms/signers.yaml"], **kw)
 
-    def verify(self, rev="HEAD", trust=None):
-        return verify_ref(self.repo, rev, trust)
+    def commit_config(self, files, message,
+                      signers=(("p-carol", "QA Representative"),)):
+        """Commits a change to .qms/ files and has it signed under the
+        configuration in force before it."""
+        before = self.head
+        self.commit(files, message)
+        for path in files:
+            for person_id, role in signers:
+                self.sign(path, person_id, role, config_rev=before)
+        return self.head
 
-    def document(self, path, rev="HEAD", trust=None):
-        result = self.verify(rev, trust)
+    def fill(self, *paths):
+        """Fills the Approvals tables from the signatures, and commits."""
+        trust = self.chain()
+        files = {}
+        for path in paths:
+            content = (self.path / path).read_bytes()
+            doc, result = document_for_fill(self.repo, path, content, trust)
+            files[path] = tablefill.fill(doc, result.expected)
+        return self.commit(files, "Fill Approvals tables")
+
+    def verify(self, rev="HEAD", trust=None, check_tables=True,
+               history=False):
+        trust = trust or self.chain(rev)
+        return verify_ref(self.repo, rev, trust, check_tables, history)
+
+    def document(self, path, rev="HEAD", trust=None, check_tables=False):
+        """One document's result.  By default the table is not checked, as
+        on a pull request still collecting signatures."""
+        result = self.verify(rev, trust, check_tables)
         return next(d for d in result.documents + result.config_documents
                     if d.path == path)
 

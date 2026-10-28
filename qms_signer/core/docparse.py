@@ -48,10 +48,18 @@ class ApprovalRow:
     role: str
     name: str
     signature: str
+    prefix: str = ""  # the row up to and including the pipe after the role
+    suffix: str = ""  # anything after the last pipe, with the line ending
 
     @property
     def blank(self):
         return not self.name and not self.signature
+
+    def text(self, name="", signature=""):
+        """The row with these cells; blank cells are two spaces."""
+        if not name and not signature:
+            return self.prefix + "  |  |" + self.suffix
+        return f"{self.prefix} {name} | {signature} |{self.suffix}"
 
 
 @dataclass
@@ -194,11 +202,12 @@ def _parse(path, text, lines):
         role = body[1:pipes[1]].strip()
         if not role:
             raise DocumentError(f"line {i + 1}: Approvals row has no role")
-        rows.append(ApprovalRow(i + 1, role,
-                                body[pipes[1] + 1:pipes[2]].strip(),
-                                body[pipes[2] + 1:pipes[3]].strip()))
-        canonical_lines[i] = (body[:pipes[1] + 1] + "  |  |"
-                              + body[pipes[3] + 1:] + newline)
+        row = ApprovalRow(i + 1, role, body[pipes[1] + 1:pipes[2]].strip(),
+                          body[pipes[2] + 1:pipes[3]].strip(),
+                          prefix=body[:pipes[1] + 1],
+                          suffix=body[pipes[3] + 1:] + newline)
+        rows.append(row)
+        canonical_lines[i] = row.text()
     if not rows:
         raise DocumentError("Approvals table has no rows")
 

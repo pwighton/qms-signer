@@ -13,7 +13,6 @@ from qms_signer.core import tsa
 from qms_signer.core.sshsig import fingerprint
 from qms_signer.core.tagformat import (SigTagName, build_tag_payload,
                                        format_token_message)
-from qms_signer.core.verify import TrustSet
 from tests.support.demo import (FIXTURES, POLICY, QM_001, SOP_002, TAGGER,
                                 dump_yaml, now, registry_with, to_list_header)
 
@@ -35,10 +34,13 @@ def assert_error(doc, text):
 
 def test_complete_document(demo):
     sign_all(demo)
+    # Signed, but on main the table must also show the signatures.
+    (doc,) = demo.verify().documents
+    assert doc.signed and not doc.complete
+    demo.fill(SOP_002)
     result = demo.verify()
     assert result.ok, result
-    assert result.trust_mode == "unchained-history"
-    assert "development" in result.trust_warning
+    assert result.trust_mode == "genesis" and result.trust_warning is None
     (doc,) = result.documents
     assert doc.complete and doc.doc_id == "SOP-002"
     assert [r.filled_by.person_id for r in doc.rows] == [
@@ -187,7 +189,8 @@ def test_retroactive_revocation(demo):
     revoked = registry_with({})
     revoked["revoked"] = [{"id": "p-bob", "since": "2026-01-01T00:00:00Z",
                            "reason": "account compromised"}]
-    demo.commit({".qms/signers.yaml": dump_yaml(revoked)}, "Revoke Bob")
+    demo.commit_config({".qms/signers.yaml": dump_yaml(revoked)},
+                       "Revoke Bob")
     doc = demo.document(SOP_002)
     assert not doc.complete
     assert_error(doc, "is revoked from 2026-01-01T00:00:00Z until further "
@@ -199,7 +202,9 @@ def test_a_closed_revocation_leaves_later_signatures_valid(demo):
     revoked["revoked"] = [{"id": "p-bob", "since": "2026-01-01T00:00:00Z",
                            "until": "2026-02-01T00:00:00Z",
                            "reason": "phished; credentials reset"}]
-    demo.commit({".qms/signers.yaml": dump_yaml(revoked)}, "Revoke, reinstate")
+    demo.commit_config({".qms/signers.yaml": dump_yaml(revoked)},
+                       "Revoke, reinstate")
+    assert all(e.accepted for e in demo.chain().events)
     sign_all(demo)
     assert demo.document(SOP_002).complete
 
@@ -247,30 +252,34 @@ def test_auth_method_must_be_allowed(make_demo):
     assert_error(demo.document(SOP_002), "does not allow oidc")
 
 
-def test_untrusted_registry_version(demo):
-    sign_all(demo)
-    old_registry = demo.blob(".qms/signers.yaml")
+def test_signature_naming_an_untrusted_registry(demo):
+    # An unsigned registry change is merged; a signature that names it is
+    # not valid, because that version was never believed.
     demo.commit({".qms/signers.yaml": dump_yaml(registry_with(
-        {"p-dave": {"legal_name": "David Lee"}}))}, "Rename Dave")
-    trusted = TrustSet.from_history(demo.repo, demo.head)
-    trusted.trusted[".qms/signers.yaml"].discard(old_registry)
-    doc = demo.document(SOP_002, trust=trusted)
-    assert not doc.complete
-    assert_error(doc, "not trusted")
+        {"p-dave": {"legal_name": "David Lee"}}))}, "Rename Dave, unsigned")
+    unsigned = demo.blob(".qms/signers.yaml")
+    demo.signer.sign(demo.repo, demo.head, SOP_002,
+                     demo.registry().people["p-bob"], "Approver",
+                     policy=demo.policy(),
+                     policy_blob=demo.in_force()[".qms/policy.yaml"],
+                     registry_blob=unsigned)
+    doc = demo.document(SOP_002)
+    assert_error(doc, f".qms/signers.yaml version {unsigned[:12]} is not "
+                      "trusted")
 
 
 def test_policy_requires_a_qa_row_the_table_dropped(demo):
     text = (demo.path / SOP_002).read_text()
     demo.commit({SOP_002: text.replace("| QA Representative |  |  |\n", "")},
                 "Drop the QA row")
-    demo.sign(SOP_002, "p-alice", "Author")
-    demo.sign(SOP_002, "p-bob", "Approver")
+    sign_all(demo)
     doc = demo.document(SOP_002)
-    assert not doc.complete
     assert (doc.rows[-1].role, doc.rows[-1].source) == ("QA Representative",
                                                         "policy")
-    demo.sign(SOP_002, "p-carol", "QA Representative")
-    assert demo.document(SOP_002).complete
+    assert doc.signed  # Carol's signature fills the policy's row ...
+    assert not doc.complete  # ... but the table cannot show it
+    assert any("has no row for the QA Representative" in e
+               for e in doc.errors)
 
 
 def test_second_approver_row_needs_a_second_person(demo):

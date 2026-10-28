@@ -73,6 +73,29 @@ def verify(payload, signature, allowed_signers, at, principal=PRINCIPAL):
     return SshVerification(False, None, out)
 
 
+def allowed_signer_fingerprints(allowed_signers):
+    """(principal, fingerprint, options) for each line of allowed_signers."""
+    keys = []
+    for line in allowed_signers.decode(errors="replace").splitlines():
+        parts = line.split()
+        if not parts or parts[0].startswith("#"):
+            continue
+        at = next((i for i, p in enumerate(parts)
+                   if p.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+        if at is None or at + 1 >= len(parts):
+            continue
+        with tempfile.TemporaryDirectory(prefix="qms-ssh-") as d:
+            pub = Path(d, "key.pub")
+            pub.write_text(f"{parts[at]} {parts[at + 1]}\n")
+            try:
+                fp = fingerprint(pub)
+            except ToolError:
+                fp = "unreadable key"
+        options = " ".join(parts[1:at])
+        keys.append((parts[0], fp, options))
+    return keys
+
+
 def fingerprint(public_key_path):
     """SHA256 fingerprint of a public key file, as ssh-keygen prints it."""
     proc = subprocess.run([SSH_KEYGEN, "-l", "-f", str(public_key_path)],

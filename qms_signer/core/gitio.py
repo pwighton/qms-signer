@@ -106,6 +106,35 @@ class Repo:
         return self.run("hash-object", "-t", "blob", "--stdin",
                         input=data).decode().strip()
 
+    def blob_at(self, commit, path):
+        """The blob ID of `path` at `commit`, or None."""
+        out = self.run("rev-parse", "--verify", "--quiet", f"{commit}:{path}",
+                       check=False).decode().strip()
+        return out or None
+
+    def first_parent_commits(self, commit):
+        out = self.run("rev-list", "--first-parent", commit)
+        return out.decode().split()
+
+    def first_parent_changes(self, since, until, prefix):
+        """Changes under `prefix` in each first-parent commit after `since`
+        up to `until`, oldest first, each compared with its first parent:
+        a list of (commit, {path: new blob ID, or None if deleted})."""
+        out = self.run("log", "--first-parent", "--diff-merges=first-parent",
+                       "--reverse", "--format=%H", "--raw", "--no-renames",
+                       "--no-abbrev", f"{since}..{until}", "--", prefix)
+        changes = []
+        for line in out.decode().splitlines():
+            if not line:
+                continue
+            if not line.startswith(":"):
+                changes.append((line.strip(), {}))
+                continue
+            meta, path = line.split("\t", 1)
+            new = meta.split()[3]
+            changes[-1][1][path] = None if set(new) == {"0"} else new
+        return [c for c in changes if c[1]]
+
     def path_history(self, commit, path):
         """Blob IDs that `path` has had along the first-parent history."""
         out = self.run("rev-list", "--first-parent", commit, "--", path)
