@@ -190,7 +190,18 @@ def test_retroactive_revocation(demo):
     demo.commit({".qms/signers.yaml": dump_yaml(revoked)}, "Revoke Bob")
     doc = demo.document(SOP_002)
     assert not doc.complete
-    assert_error(doc, "revoked since")
+    assert_error(doc, "is revoked from 2026-01-01T00:00:00Z until further "
+                      "notice: account compromised")
+
+
+def test_a_closed_revocation_leaves_later_signatures_valid(demo):
+    revoked = registry_with({})
+    revoked["revoked"] = [{"id": "p-bob", "since": "2026-01-01T00:00:00Z",
+                           "until": "2026-02-01T00:00:00Z",
+                           "reason": "phished; credentials reset"}]
+    demo.commit({".qms/signers.yaml": dump_yaml(revoked)}, "Revoke, reinstate")
+    sign_all(demo)
+    assert demo.document(SOP_002).complete
 
 
 def test_role_not_held_for_this_kind(make_demo):

@@ -18,7 +18,7 @@ from .docparse import (CONFIG_FILES, CONFIG_KIND, config_document,
 from .errors import DocumentError, FormatError, PolicyError, ToolError
 from .policy import auth_subject_matches, parse_policy, parse_registry
 from .requirements import Candidate, assign, required_rows
-from .tagformat import (APPROVALS_V1, DOC_ID, WHOLE_FILE, Asset,
+from .tagformat import (APPROVALS_V1, DOC_ID, WHOLE_FILE, Asset, format_time,
                         parse_message, parse_sig_tag_name, parse_tag_object,
                         parse_token_message)
 
@@ -350,8 +350,11 @@ class Verifier:
         if gen_time:
             revoked = self.config.registry.revocation(rec.signer_id, gen_time)
             if revoked:
-                errs.append(f"{rec.signer_id} is revoked since "
-                            f"{revoked.since.isoformat()}: {revoked.reason}")
+                until = (format_time(revoked.until) if revoked.until
+                         else "further notice")
+                errs.append(f"{rec.signer_id} is revoked from "
+                            f"{format_time(revoked.since)} until {until}: "
+                            f"{revoked.reason}")
 
         if doc is not None:
             if rec.document != doc.doc_id:

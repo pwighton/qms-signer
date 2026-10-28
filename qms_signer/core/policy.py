@@ -287,9 +287,15 @@ class Person:
 
 @dataclass(frozen=True)
 class Revocation:
+    """A period when a person's credentials were misused.  A person may
+    have several; one without `until` is still in force."""
     person_id: str
     since: datetime
+    until: datetime | None
     reason: str
+
+    def covers(self, t):
+        return self.since <= t and (self.until is None or t < self.until)
 
 
 @dataclass
@@ -300,7 +306,7 @@ class Registry:
     def revocation(self, person_id, t):
         """The revocation that covers this person at time t, if any."""
         for r in self.revoked:
-            if r.person_id == person_id and r.since <= t:
+            if r.person_id == person_id and r.covers(t):
                 return r
         return None
 
@@ -400,11 +406,15 @@ def parse_registry(data):
         )
     revoked = []
     for i, spec in enumerate(_list(doc.get("revoked", []), "revoked")):
-        _keys(spec, ["id", "since", "reason"], [], f"revoked[{i}]")
-        revoked.append(Revocation(_str(spec["id"], f"revoked[{i}].id"),
-                                  _time(spec["since"], f"revoked[{i}].since"),
-                                  _str(spec["reason"],
-                                       f"revoked[{i}].reason")))
+        what = f"revoked[{i}]"
+        _keys(spec, ["id", "since", "reason"], ["until"], what)
+        since = _time(spec["since"], f"{what}.since")
+        until = _time(spec.get("until"), f"{what}.until")
+        if until is not None and until <= since:
+            raise PolicyError(f"{what}: until must be after since")
+        revoked.append(Revocation(_str(spec["id"], f"{what}.id"), since,
+                                  until, _str(spec["reason"],
+                                              f"{what}.reason")))
     return Registry(people, revoked)
 
 

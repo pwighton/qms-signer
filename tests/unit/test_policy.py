@@ -146,4 +146,24 @@ def test_revocation():
     assert r.revocation("p-bob", t("2026-02-28T00:00:00")) is None
     assert r.revocation("p-bob", t("2026-03-01T00:00:00")).reason == (
         "credentials disclosed")
+    assert r.revocation("p-bob", t("2030-01-01T00:00:00")) is not None
     assert r.revocation("p-alice", t("2026-06-01T00:00:00")) is None
+
+
+def test_several_revocation_periods():
+    r = registry(revoked=[
+        {"id": "p-bob", "since": "2026-03-01T00:00:00Z",
+         "until": "2026-03-04T09:00:00Z", "reason": "phished"},
+        {"id": "p-bob", "since": "2026-09-15T00:00:00Z",
+         "reason": "laptop stolen"}])
+    found = {s: r.revocation("p-bob", t(s)) for s in (
+        "2026-02-28T23:59:59", "2026-03-02T00:00:00", "2026-03-04T09:00:00",
+        "2026-06-01T00:00:00", "2026-09-15T00:00:00", "2027-01-01T00:00:00")}
+    assert [x and x.reason for x in found.values()] == [
+        None, "phished", None, None, "laptop stolen", "laptop stolen"]
+
+
+def test_revocation_until_must_follow_since():
+    with pytest.raises(PolicyError, match="until must be after since"):
+        registry(revoked=[{"id": "p-bob", "since": "2026-03-01T00:00:00Z",
+                           "until": "2026-03-01T00:00:00Z", "reason": "x"}])
