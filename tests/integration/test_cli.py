@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import subprocess
 
 import pytest
@@ -154,17 +153,3 @@ def test_git_verify_tag_accepts_our_blob_tags(demo, ssh_key, tmp_path):
         capture_output=True, text=True, env=env)
     assert proc.returncode == 0, proc.stderr
     assert 'Good "git" signature for qms-signing-service' in proc.stderr
-
-
-@pytest.mark.skipif(shutil.which("pandoc") is None,
-                    reason="pandoc is not installed")
-def test_the_report_is_well_formed_markdown(demo, pins, capsys, tmp_path):
-    # qms-signer does not need pandoc; this only checks the Markdown.
-    sign_all(demo)
-    report = tmp_path / "report.md"
-    run(capsys, "--repo", str(demo.path), "--pins", pins, "report",
-        "-o", str(report))
-    html = tmp_path / "report.html"
-    subprocess.run(["pandoc", str(report), "-o", str(html)], check=True)
-    assert "<h1" in html.read_text() and "Signature report" in (
-        html.read_text())

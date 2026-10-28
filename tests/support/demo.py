@@ -103,8 +103,8 @@ _OLD_CONTROL = re.compile(
 
 def to_list_header(text):
     """Converts an obs-qms header (commit 3783d21) to the Document Control
-    list.  The title comes from the pandoc subtitle `<ID>: <title>`, or from
-    `title:` for QM-001, as the demo's setup step will do."""
+    list.  The title comes from the front matter's subtitle `<ID>: <title>`,
+    or from `title:` for QM-001, as the demo's setup step will do."""
     front = yaml.safe_load(text.split("---\n")[1])
     m = _OLD_CONTROL.search(text)
     doc_id, revision, effective = m.groups()

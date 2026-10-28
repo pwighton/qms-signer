@@ -2,8 +2,8 @@
 form, and the files a document embeds.
 
 The header is a Document Control list (ID, title, revision, effective date)
-and an Approvals table, both before the first `## ` heading.  Front matter,
-which pandoc uses, is not read.  The canonical form `approvals-v1` is the
+and an Approvals table, both before the first `## ` heading.  Front matter
+is not read.  The canonical form `approvals-v1` is the
 file with the Name and Signature/Date cells of each Approvals row blanked to
 two spaces; nothing else changes, byte for byte.  Files in `.qms/` are
 signed whole (`whole-file`).
