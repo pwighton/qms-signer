@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qms-signer"
+version = "0.1.0"
+description = "Part 11 electronic signatures for a QMS kept in git and Forgejo"
+requires-python = ">=3.12"
+# The core (verifier) needs only PyYAML plus the git, ssh-keygen and openssl
+# binaries.  Versions are pinned to releases at least two weeks old.
+dependencies = ["PyYAML==6.0.3"]
+
+[project.optional-dependencies]
+# The [service] and [saml] extras arrive with milestones M3 to M6.
+dev = ["pytest==9.1.1"]
+
+[project.scripts]
+qms-verify = "qms_signer.cli.verify_main:main"
+
+[tool.setuptools.packages.find]
+include = ["qms_signer*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
