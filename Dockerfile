@@ -1,5 +1,5 @@
-# One image for the demo's tsa-init and setup services, and later for
-# qms-signer's web app, worker and command-line tools.
+# One image for the demo's tsa-init and setup services and for qms-signer's
+# web app, worker and command-line tools.
 ARG PYTHON_IMAGE=python:3.12.15-slim-trixie
 FROM ${PYTHON_IMAGE}
 
@@ -12,7 +12,11 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY qms_signer ./qms_signer
-RUN pip install --no-cache-dir .
+# Indirect dependencies are limited to releases at least two weeks old, as
+# the direct ones are; pip 26 or later has --uploaded-prior-to.
+RUN pip install --no-cache-dir pip==26.2.1 \
+ && pip install --no-cache-dir --uploaded-prior-to 2026-10-15T00:00:00Z \
+        '.[service]'
 COPY demo ./demo
 
 # Named volumes take the ownership of their mount points from the image.

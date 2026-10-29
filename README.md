@@ -5,8 +5,10 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1, M2 and D1: the verifier, the checks of `main`, and
-the demo infrastructure (`demo/README.md`).
+Status: milestones M1, M2, D1 and M3: the verifier, the checks of `main`,
+the demo infrastructure (`demo/README.md`), and the signing service without
+signing (it reports what each pull request needs and shows each person what
+they could sign).
 
 ## Setup
 
@@ -15,8 +17,13 @@ System Python 3.12 has no `ensurepip` in the development sandbox, so:
 ```
 python3.12 -m venv --without-pip .venv
 .venv/bin/python -I get-pip.py
-.venv/bin/pip install -e '.[dev]'
+.venv/bin/pip install --uploaded-prior-to 2026-10-15T00:00:00Z \
+    -e '.[service,dev]'
 ```
+
+`--uploaded-prior-to` keeps indirect dependencies, like the direct ones in
+`pyproject.toml`, to releases at least two weeks old.  The verifier alone
+needs only `-e '.[dev]'`.
 
 The verifier also needs `git`, `ssh-keygen` and `openssl` on `PATH`
 (tested with git 2.43, OpenSSH 9.6 and OpenSSL 3.0); `QMS_GIT`,
@@ -49,6 +56,24 @@ ref's own history instead, for development only, and says so.
 The report is Markdown (or JSON); any Markdown tool can convert it, and
 qms-signer itself never calls one.
 
+## The signing service
+
+```
+qms-signer serve [--bind ADDR] [--workers N]   the web app (gunicorn)
+qms-signer worker [--once]                     sweeps and checks
+qms-signer check-config                        read and check the config
+```
+
+All three read `--config FILE`, `QMS_SIGNER_CONFIG`, or
+`/etc/qms-signer/config.toml` (the demo's setup step writes one; the design
+plan describes the sections).  The worker checks every open pull request
+into the controlled branch: the `qms/signatures` status and, when the state
+changes, a bot comment with a Sign link per row.  It also checks the
+controlled branch and the signature tags, and emails QA (and security, for
+tags) when what it finds changes.  The web app identifies people through
+Forgejo and shows each pull request's signing page.  Signing itself arrives
+with milestone M4.
+
 ## Tests
 
 ```
@@ -56,5 +81,7 @@ qms-signer itself never calls one.
 ```
 
 They need no network: the TSA is `openssl ts -reply` on a local port, with
-the key and chain from `demo/tsa/make-demo-ca.sh`, and SSH keys are made per
-test session.
+the key and chain from `demo/tsa/make-demo-ca.sh`, SSH keys are made per
+test session, and the service's tests use a small fake of Forgejo's API
+(`tests/support/fake_forgejo.py`) with a bare git repository.  The
+end-to-end tests in `tests/e2e` need a running demo (`demo/README.md`).

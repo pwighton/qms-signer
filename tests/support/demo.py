@@ -169,6 +169,14 @@ class TestSigner:
 
 # --- demo repository ----------------------------------------------------------
 
+def controlled_text(name, full_sop_002=True):
+    """An obs-qms document as the setup step releases it: the Document
+    Control list, revision 1 and an effective date filled in."""
+    source = (FIXTURES / "obs-qms" / name
+              if name == SOP_002 and full_sop_002 else HEADERS / name)
+    return fill_document_control(to_list_header(source.read_text()))
+
+
 class DemoRepo:
     def __init__(self, path, signer):
         self.path = Path(path)
@@ -198,10 +206,7 @@ class DemoRepo:
             ".qms/tsa-roots.pem": tsa_roots,
         }
         for name in docs:
-            source = (FIXTURES / "obs-qms" / name
-                      if name == SOP_002 and full_sop_002 else HEADERS / name)
-            files[name] = fill_document_control(
-                to_list_header(source.read_text())).encode()
+            files[name] = controlled_text(name, full_sop_002).encode()
         if QM_001 in docs:
             files["media/qm-fig1.png"] = (
                 FIXTURES / "obs-qms/media/qm-fig1.png").read_bytes()

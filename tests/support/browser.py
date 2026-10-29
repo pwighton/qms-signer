@@ -47,3 +47,17 @@ def keycloak_login(client, response, username, password):
 def forgejo_login_via_keycloak(client, forgejo_url, username, password):
     page = client.get(f"{forgejo_url}/user/oauth2/keycloak")
     return keycloak_login(client, page, username, password)
+
+
+def forgejo_authorize_if_asked(client, response):
+    """Answers Forgejo's "Authorize application" page, shown the first time
+    a person logs in to an OAuth2 application; returns the final reply."""
+    soup = BeautifulSoup(response.text, "html.parser")
+    form = soup.find("form", action=lambda a: a and a.endswith(
+        "/login/oauth/grant"))
+    if form is None:
+        return response
+    data = {i["name"]: i.get("value", "") for i in form.find_all("input")
+            if i.get("name")}
+    data["granted"] = "true"
+    return client.post(urljoin(str(response.url), form["action"]), data=data)

@@ -3,12 +3,11 @@
 #     docker compose up -d
 #     docker compose logs -f setup      # wait for "setup: done"
 #
-# Browsers: Forgejo http://forgejo.localhost:3000, Keycloak
-# http://keycloak.localhost:8080, Mailpit http://mail.localhost:8025.
-# `docker compose down -v` deletes everything.  The published ports are
-# reachable from your network while the demo runs.
-#
-# The signing service (signer-web, signer-worker) is added in milestone M3.
+# Browsers: Forgejo http://forgejo.localhost:3000, the signing service
+# http://signer.localhost:8000, Keycloak http://keycloak.localhost:8080,
+# Mailpit http://mail.localhost:8025.  `docker compose down -v` deletes
+# everything.  The published ports are reachable from your network while the
+# demo runs.
 
 name: qms-demo
 
@@ -151,6 +150,34 @@ services:
         condition: service_healthy
       tsa:
         condition: service_started
+
+  # The signing service: the web app and the worker share the state volume
+  # (mirror, database, configuration and secrets written by setup).
+  signer-web:
+    <<: *signer-image
+    command: ["qms-signer", "--config", "/state/config.toml", "serve",
+              "--bind", "0.0.0.0:8000"]
+    volumes:
+      - signer-state:/state
+    ports:
+      - "8000:8000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  signer-worker:
+    <<: *signer-image
+    command: ["qms-signer", "--config", "/state/config.toml", "worker"]
+    volumes:
+      - signer-state:/state
+    depends_on:
+      setup:
+        condition: service_completed_successfully
 
 volumes:
   forgejo-data:

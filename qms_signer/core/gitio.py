@@ -30,8 +30,11 @@ class TreeEntry:
 
 
 class Repo:
-    def __init__(self, path):
+    def __init__(self, path, extra_env=None):
         self.path = str(path)
+        # For example GIT_CONFIG_COUNT and friends carrying the service's
+        # credentials, so they never appear on a command line or in a file.
+        self.extra_env = dict(extra_env or {})
 
     def _env(self):
         env = dict(os.environ)
@@ -42,6 +45,7 @@ class Repo:
             GIT_TERMINAL_PROMPT="0",
             LC_ALL="C",
         )
+        env.update(self.extra_env)
         return env
 
     def run(self, *args, input=None, check=True):
@@ -134,6 +138,20 @@ class Repo:
             new = meta.split()[3]
             changes[-1][1][path] = None if set(new) == {"0"} else new
         return [c for c in changes if c[1]]
+
+    def merge_base(self, a, b):
+        """The best common ancestor of two commits, or None."""
+        out = self.run("merge-base", a, b, check=False).decode().strip()
+        return out or None
+
+    def changed_paths(self, base, head):
+        """Files that differ between two commits, renames shown as a
+        deletion and an addition: a list of (status letter, path)."""
+        out = self.run("diff", "--name-status", "--no-renames", "-z",
+                       base, head)
+        items = out.decode().split("\0")
+        return [(items[i][0], items[i + 1])
+                for i in range(0, len(items) - 1, 2)]
 
     def path_history(self, commit, path):
         """Blob IDs that `path` has had along the first-parent history."""

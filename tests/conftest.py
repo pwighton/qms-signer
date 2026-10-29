@@ -55,3 +55,13 @@ def make_demo(tmp_path, signer, ssh_key, local_tsa):
 @pytest.fixture
 def demo(make_demo):
     return make_demo(docs=(SOP_002,))
+
+
+@pytest.fixture
+def harness(tmp_path, make_demo):
+    """The service against a fake Forgejo; `main` holds only the .qms/
+    files, as at genesis."""
+    from tests.support.service import make_harness
+    h = make_harness(tmp_path, make_demo)
+    yield h
+    h.fake.stop()

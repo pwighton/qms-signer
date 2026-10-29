@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}#{{ state.number }} {{ pr.title }} - qms-signer{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="{{ forgejo_pr }}">{{ rc.full_name }}
+  #{{ state.number }}</a></p>
+<h1>{{ pr.title }}</h1>
+<p class="status status-{{ state.state }}"><strong>{{ context }}</strong>:
+  {{ state.description }}</p>
+
+<p class="notice">This version of qms-signer shows what you could sign.
+Signing itself arrives with the next version.</p>
+
+{% if person is none %}
+<p class="warn">You are not in the signer registry, so you cannot sign.  You
+can still see where this pull request stands.</p>
+{% elif username_mismatch %}
+<p class="warn">Your Forgejo username differs from the one in the signer
+registry ({{ person.forge_username }}).  You are recognised by your account
+number; ask QA to update the registry.</p>
+{% endif %}
+
+{% if state.problems %}
+<div class="problems"><h2>Problems</h2><ul>
+  {% for p in state.problems %}<li>{{ p }}</li>{% endfor %}
+</ul></div>
+{% endif %}
+
+{% if not views %}
+<p>This pull request changes no controlled documents.</p>
+{% else %}
+{% set yours = views | selectattr("can_sign") | list %}
+<p>{{ state.signed }} of {{ state.total }} rows are signed.
+{% if person is not none %}
+  {% if yours %}You can sign rows in {{ yours | length }} of the
+  {{ views | length }} documents; they are listed first.
+  {% else %}There is nothing here for you to sign.{% endif %}
+{% endif %}</p>
+<p class="links-note">Each document is shown from qms-signer's own copy,
+exactly as it would be signed.  Links in a document lead to content that is
+not part of what is signed.</p>
+{% endif %}
+
+{% for v in views %}
+{% set ds = v.state %}
+{% set r = rendered.get(ds.path) %}
+<section class="doc" id="{{ ds.label }}">
+  <h2>{{ ds.label }}{% if ds.title %} {{ ds.title }}{% endif %}</h2>
+  <dl class="meta">
+    <dt>File</dt><dd><code>{{ ds.path }}</code></dd>
+    {% if ds.document and ds.document.revision %}
+    <dt>Revision</dt><dd>{{ ds.document.revision }}</dd>
+    {% endif %}
+    {% if ds.document and ds.document.effective_date %}
+    <dt>Effective date</dt><dd>{{ ds.document.effective_date }}</dd>
+    {% endif %}
+    {% if ds.result %}
+    <dt>Content signed (blob ID)</dt><dd><code>{{ ds.result.blob }}</code></dd>
+    {% endif %}
+    <dt>Changes</dt><dd><a href="{{ forgejo_pr }}/files">See what changed,
+      in Forgejo</a></dd>
+  </dl>
+
+  {% if ds.problems %}
+  <div class="problems"><ul>
+    {% for p in ds.problems %}<li>{{ p }}</li>{% endfor %}
+  </ul></div>
+  {% endif %}
+
+  {% if r and r.findings %}
+  <div class="warn">
+    <p>This document contains {{ r.findings | length }} invisible
+    character{{ "s" if r.findings | length != 1 }}, marked in the text
+    below{% if r.bidi %}.  Some change the direction of text, so the
+    document cannot be signed until they are removed{% endif %}:</p>
+    <ul>
+      {% for f in r.findings[:5] %}
+      <li>line {{ f.line }}: {{ f.codepoint }} {{ f.name }}</li>
+      {% endfor %}
+      {% if r.findings | length > 5 %}
+      <li>and {{ r.findings | length - 5 }} more</li>
+      {% endif %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if v.rows %}
+  <table class="rows">
+    <thead><tr><th>Role</th><th>Meaning of the signature</th>
+      <th>Status</th></tr></thead>
+    <tbody>
+    {% for row in v.rows %}
+    {% set role = roles.get(row.role) %}
+    <tr id="{{ row.anchor }}" class="{{ 'yours' if row.can_sign }}">
+      <td>{{ row.role }}</td>
+      <td>{% if role %}{{ role.meaning }}: &ldquo;{{ role.statement }}&rdquo;
+        {% endif %}</td>
+      <td>
+        {% if row.signer %}Signed by {{ row.signer }}{% if row.yours %}
+          (you){% endif %}, {{ row.signed_at | utc }}
+        {% elif row.can_sign %}<strong>You can sign this row.</strong>
+          {% if row.reason %}{{ row.reason }}.{% endif %}
+        {% else %}{{ row.reason }}.{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if r %}
+  <details class="document">
+    <summary>Read {{ ds.label }}</summary>
+    {% if r.front_matter %}
+    <div class="front-matter"><p class="label">Front matter</p>
+      <pre>{{ r.front_matter }}</pre></div>
+    {% endif %}
+    {% if r.html %}<div class="rendered">{{ r.html }}</div>{% endif %}
+    <details class="source"{% if not r.html %} open{% endif %}>
+      <summary>Source text</summary>
+      <pre class="source">{{ r.source }}</pre>
+    </details>
+  </details>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

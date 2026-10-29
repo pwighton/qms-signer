@@ -12,14 +12,28 @@ requires-python = ">=3.12"
 dependencies = ["PyYAML==6.0.3"]
 
 [project.optional-dependencies]
-# The [service] and [saml] extras arrive with milestones M3 to M6.
+# The web app and worker.  Install with `--uploaded-prior-to` two weeks
+# back, so their own dependencies are no newer either.  [saml] arrives with
+# milestone M6.
+service = [
+    "Flask==3.1.3",
+    "Flask-WTF==1.3.0",
+    "Authlib==1.9.1",
+    "requests==2.34.2",
+    "gunicorn==26.2.0",
+    "markdown-it-py==4.2.0",
+]
 dev = ["pytest==9.1.1"]
 
 [project.scripts]
 qms-verify = "qms_signer.cli.verify_main:main"
+qms-signer = "qms_signer.cli.signer_main:main"
 
 [tool.setuptools.packages.find]
 include = ["qms_signer*"]
+
+[tool.setuptools.package-data]
+"qms_signer.service" = ["templates/*.html", "static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

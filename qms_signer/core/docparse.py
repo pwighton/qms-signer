@@ -14,6 +14,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 
+from . import textcheck
 from .errors import DocumentError
 from .tagformat import APPROVALS_V1, WHOLE_FILE
 
@@ -86,6 +87,10 @@ class Document:
                                 ("Effective date", self.effective_date)):
                 if not value or value == PLACEHOLDER:
                     reasons.append(f"{what} is not filled in")
+        bidi = [f for f in textcheck.scan_bytes(self.canonical) if f.bidi]
+        if bidi:
+            reasons.append("it contains characters that change the "
+                           f"direction of text ({textcheck.describe(bidi)})")
         return reasons
 
 

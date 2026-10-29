@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}{{ path }} - qms-signer{% endblock %}
+{% block main %}
+<p class="crumbs">{{ rc.full_name }}</p>
+<h1><code>{{ path }}</code></h1>
+<p>Blob <code>{{ sha }}</code>, from qms-signer's own copy of the
+repository.  Links in the document lead to content that is not part of
+what is signed.</p>
+{% if rendered.findings %}
+<div class="warn"><p>This file contains {{ rendered.findings | length }}
+invisible character{{ "s" if rendered.findings | length != 1 }}, marked in
+the text below.</p></div>
+{% endif %}
+{% if rendered.front_matter %}
+<div class="front-matter"><p class="label">Front matter</p>
+  <pre>{{ rendered.front_matter }}</pre></div>
+{% endif %}
+<div class="rendered">{{ rendered.html }}</div>
+<details class="source"><summary>Source text</summary>
+  <pre class="source">{{ rendered.source }}</pre></details>
+{% endblock %}

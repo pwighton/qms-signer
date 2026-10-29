@@ -5,13 +5,12 @@
 QMS_DEMO=native uses demo/native/env.sh's addresses and state folder;
 QMS_DEMO=compose uses the compose addresses and expects QMS_DEMO_PINS to
 name a copy of the pins (docker compose cp setup:/state/pins.toml .).
-Without QMS_DEMO the tests are skipped.
+Without QMS_DEMO the tests are skipped (support/demo_env.py).
 """
 
 import json
 import os
 import subprocess
-from pathlib import Path
 
 import httpx
 import pytest
@@ -19,22 +18,14 @@ from bs4 import BeautifulSoup
 
 from qms_signer.cli.verify_main import main as qms_verify
 from tests.support.browser import browser, forgejo_login_via_keycloak
+from tests.support.demo_env import FORGEJO, REPO, needs_demo, pins_path
 
-ROOT = Path(__file__).resolve().parents[2]
-MODE = os.environ.get("QMS_DEMO")
-pytestmark = [pytest.mark.demo,
-              pytest.mark.skipif(not MODE, reason="QMS_DEMO is not set")]
-
-FORGEJO = ("http://localhost:3000" if MODE == "native"
-           else "http://forgejo.localhost:3000")
-REPO = "demo-institute/obs-qms"
+pytestmark = needs_demo
 
 
 @pytest.fixture(scope="module")
 def pins():
-    if MODE == "native":
-        return ROOT / "demo/native/state/signer/pins.toml"
-    return Path(os.environ["QMS_DEMO_PINS"])
+    return pins_path()
 
 
 def test_alice_logs_in_through_keycloak_and_sees_the_first_release():

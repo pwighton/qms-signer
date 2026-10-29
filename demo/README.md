@@ -1,7 +1,9 @@
 # The qms-signer demo
 
-Status: milestone D1.  The infrastructure and the setup step run; signing
-arrives with milestones M3 to M5.  The walkthrough, `DEMO.md`, comes in D3.
+Status: milestone M3.  The infrastructure, the setup step and the signing
+service run; the service reports what each pull request needs and shows
+each person what they could sign.  Signing itself arrives with milestones
+M4 and M5.  The walkthrough, `DEMO.md`, comes in D3.
 
 What you get: a Forgejo with the obs-qms repository, whose `main` holds
 only the `.qms/` files (the genesis commit), and pull request #1, "First
@@ -30,11 +32,17 @@ docker compose logs -f setup      # wait for "setup: done"
 ```
 
 Then open http://forgejo.localhost:3000 and log in with "Sign in with
-keycloak".  Mailpit, which catches every email, is at
+keycloak".  Within about 15 seconds pull request #1 shows the
+`qms/signatures` status ("0 of 51 signatures") and a comment from qms-bot
+with a Sign link for each row.  A Sign link opens the signing service,
+http://signer.localhost:8000; the first time, Forgejo asks you to authorize
+qms-signer.  Mailpit, which catches every email, is at
 http://mail.localhost:8025; Keycloak at http://keycloak.localhost:8080.
 `docker compose down -v` deletes everything.
 
-To check D1's exit conditions from the qms-signer folder:
+After changing the code, `docker compose up -d --build` rebuilds the image.
+
+To check the exit conditions of D1 and M3 from the qms-signer folder:
 
 ```
 docker compose -f demo/docker-compose.yml cp setup:/state/pins.toml /tmp/pins.toml
@@ -53,9 +61,22 @@ demo/native/setup.sh                                   # in another
 QMS_DEMO=native .venv/bin/python -m pytest -q tests/e2e -m demo
 ```
 
-Everything is on `localhost`: Forgejo on port 3000, Keycloak 8080,
-Mailpit 8025, the TSA 3004.  Stop with Ctrl-C;
-`demo/native/reset.sh` deletes the state.
+Everything is on `localhost`: Forgejo on port 3000, Keycloak 8080, the
+signing service 8000, Mailpit 8025, the TSA 3004.  Stop with Ctrl-C;
+`demo/native/reset.sh` deletes the state.  The signing service waits for
+the setup step before it starts.
+
+To run native mode beside the compose demo, move every port with
+`QMS_NATIVE_PORT_OFFSET` (10000 puts Forgejo on 13000), set the same way
+for all three commands, and give the tests the addresses from `env.sh`:
+
+```
+export QMS_NATIVE_PORT_OFFSET=10000
+.venv/bin/honcho -f demo/native/Procfile -d . start    # in one terminal
+demo/native/setup.sh                                   # in another
+(source demo/native/env.sh &&
+ QMS_DEMO=native .venv/bin/python -m pytest -q tests/e2e -m demo)
+```
 
 ## What the setup step does
 
@@ -76,5 +97,8 @@ Mailpit 8025, the TSA 3004.  Stop with Ctrl-C;
    (status `qms/signatures`, up to date, only `qa` merges);
 8. adds the webhook and the OAuth2 application for the signing service;
 9. writes qms-signer's `config.toml` and the genesis `pins.toml`.
+
+The signing service (`signer-web` and `signer-worker`) then starts and reads
+that configuration.
 
 It is safe to run twice: a marker file makes the second run stop at once.

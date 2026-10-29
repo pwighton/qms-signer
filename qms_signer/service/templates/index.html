@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>qms-signer</h1>
+<p>Electronic signatures for controlled documents.  To sign, follow a Sign
+link in a pull request's qms-signer comment in Forgejo.</p>
+{% if user %}
+  {% if repos %}
+  <p>Repositories you can read:</p>
+  <ul>
+    {% for full in repos %}
+    <li><a href="{{ cfg.forgejo_url }}/{{ full }}/pulls">{{ full }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>You cannot read any of the repositories this service looks after.</p>
+  {% endif %}
+{% else %}
+<p><a href="{{ url_for('login') }}">Log in with Forgejo</a></p>
+{% endif %}
+{% endblock %}
