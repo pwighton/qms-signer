@@ -60,6 +60,24 @@ def cmd_check_config(args, cfg):
               f"{rc.pins.genesis_commit[:12]}; the bot {cfg.bot_user} can "
               f"{'write' if perms.get('push') else 'NOT write'}")
         ok = ok and bool(perms.get("push"))
+    if cfg.auth.oidc:
+        from ..service.auth.base import AuthFailure
+        from ..service.auth.oidc import Provider
+        provider = Provider(cfg.auth.oidc)
+        try:
+            meta = provider.metadata()
+            keys = provider.keys().get("keys", [])
+            print(f"university login (OIDC): issuer {meta['issuer']}, "
+                  f"{len(keys)} signing keys, client "
+                  f"{cfg.auth.oidc.client_id}")
+            if "auth_time" not in meta.get("claims_supported", [
+                    "auth_time"]):
+                print("problem: the provider does not list auth_time among "
+                      "its claims (docs/login-system-requirements.md, L3)")
+                ok = False
+        except AuthFailure as e:
+            print(f"problem: university login (OIDC): {e.reason}")
+            ok = False
     print("ok" if ok else "problems found")
     return 0 if ok else 1
 

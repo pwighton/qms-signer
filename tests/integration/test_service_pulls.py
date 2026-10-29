@@ -368,3 +368,16 @@ def test_two_new_documents_with_one_id_fail(harness):
     copy = next(d for d in state.documents if d.path == "SOP-099--Copy.md")
     assert f"{SOP_002} has the same document ID" in copy.problems
     assert state.state == "failure"
+
+
+def test_a_table_from_an_earlier_revision_is_noted(harness):
+    h = harness
+    text = controlled_text(SOP_002).replace(
+        "| Approver |  |  |", "| Approver | Bob Jones | Signed "
+        "electronically (Approval), 2026-10-28 14:03:16 UTC |", 1)
+    _open_with(h, {SOP_002: text})
+    state = h.check(1)
+    assert state.state == "pending"  # ignored while signing
+    body = h.fake.bot_comments(1)[-1]
+    assert ("- SOP-002: the Approvals table still shows earlier "
+            "signatures.") in body

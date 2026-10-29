@@ -72,7 +72,8 @@ class Worker:
                 state = self._fill(full, pr, mirror, state)
         posted = report_pull(self.svc.forgejo, self.cfg.base_url, state,
                              self.cfg.bot_user)
-        log.info("%s#%s %s: %s%s", full, number, head[:12], state.description,
+        log.info("%s#%s %s: %s%s", full, number, state.head[:12],
+                 state.description,
                  f" (posted {', '.join(posted)})" if posted else "")
         return state
 

@@ -19,6 +19,7 @@ service = [
     "Flask==3.1.3",
     "Flask-WTF==1.3.0",
     "Authlib==1.9.1",
+    "joserfc==1.7.5",
     "requests==2.34.2",
     "gunicorn==26.2.0",
     "markdown-it-py==4.2.0",

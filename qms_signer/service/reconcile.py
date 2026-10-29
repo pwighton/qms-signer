@@ -378,6 +378,19 @@ def comment_body(state, page_url, previous=None):
                      "fixed):")
         lines += [f"- {p}" for p in problems]
         lines.append("")
+    notes = []
+    for d in state.documents:
+        doc = d.document
+        if (doc is not None and doc.rows and d.signed < d.total
+                and any(not r.blank for r in doc.rows)):
+            notes.append(f"{md(d.label)}: the Approvals table still shows "
+                         "earlier signatures.  They are not part of what is "
+                         "signed, and qms-signer replaces them once every "
+                         "row is signed.")
+    if notes:
+        lines.append("**Notes:**")
+        lines += [f"- {n}" for n in notes]
+        lines.append("")
     left_out = []
     for d in state.documents:
         for item in (d.result.excluded if d.result else []):

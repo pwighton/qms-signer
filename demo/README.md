@@ -1,12 +1,13 @@
 # The qms-signer demo
 
-Status: milestone M4.  The infrastructure, the setup step and the signing
-service run; the service reports what each pull request needs and shows
-each person what they could sign.  The demo people log in through
-Keycloak, so they can sign once university login arrives with milestone
-M5; M4's "Forgejo password" method is tested with local Forgejo accounts
-(`tests/e2e/test_m4_password.py`).  The walkthrough, `DEMO.md`, comes in
-D3.
+Status: milestone M5 (the D2 checkpoint).  People sign with the university
+login: on the signing page they tick the rows and click "Sign the ticked
+rows", and Keycloak asks for their password again even though they are
+logged in.  The walkthrough, `DEMO.md`, comes in D3; until then
+`tests/e2e/test_demo_scenarios.py` follows its Scenarios 1 and 2 (with
+OIDC for Bob too: SAML arrives with M6).  The "Forgejo password" method is
+tested with local Forgejo accounts (`tests/e2e/test_m4_password.py`,
+native mode only).
 
 What you get: a Forgejo with the obs-qms repository, whose `main` holds
 only the `.qms/` files (the genesis commit), and pull request #1, "First
@@ -45,8 +46,9 @@ http://mail.localhost:8025; Keycloak at http://keycloak.localhost:8080.
 
 After changing the code, `docker compose up -d --build` rebuilds the image.
 
-To check the exit conditions of D1 and M3 from the qms-signer folder (M4's
-test runs in native mode only):
+The checks of D1, M3 and D2 run from the qms-signer folder.  The D2
+scenarios sign and merge, so run them on a fresh demo (`docker compose
+down -v`, then `up -d --build`, and wait for setup):
 
 ```
 docker compose -f demo/docker-compose.yml cp setup:/state/pins.toml /tmp/pins.toml

@@ -2,8 +2,8 @@
 config), read with tomllib.
 
 Secrets are kept in separate files, named here, so the configuration itself
-can be shown and reviewed.  The OIDC and SAML settings (`[auth.oidc]`,
-`[auth.saml]`) are kept as read, for milestones M5 and M6 to check.
+can be shown and reviewed.  The SAML settings (`[auth.saml]`) are kept as
+read, for milestone M6 to check.
 """
 
 import tomllib
@@ -44,6 +44,24 @@ class Notify:
 
 
 @dataclass
+class Oidc:
+    """The institution's OpenID Connect provider (design plan,
+    *Re-authentication methods*).  `issuer` is the public issuer named in
+    ID tokens; `internal_url` is where the service fetches the discovery
+    document, keys and tokens (the same unless a proxy splits them)."""
+    issuer: str
+    internal_url: str
+    client_id: str
+    client_secret: str
+    require_amr_any: list[str] = field(default_factory=list)
+    require_acr: list[str] = field(default_factory=list)
+
+    @property
+    def discovery_url(self):
+        return f"{self.internal_url}/.well-known/openid-configuration"
+
+
+@dataclass
 class Auth:
     """Re-authentication settings (design plan, *Re-authentication
     methods*)."""
@@ -56,6 +74,7 @@ class Auth:
     lockout_s: int = 1800
     max_items_per_reauth: int | None = None  # None: all rows of one PR
     forgejo_source_ids: list[int] = field(default_factory=lambda: [0])
+    oidc: Oidc | None = None
 
 
 @dataclass
@@ -169,7 +188,22 @@ def _auth(doc):
             isinstance(x, int) for x in sources):
         raise ConfigError("[auth.forgejo] allowed_source_ids must be a list "
                           "of integers")
+    oidc = None
+    if "oidc" in enabled:
+        o = table.get("oidc")
+        if not isinstance(o, dict):
+            raise ConfigError("[auth] enables oidc, so it needs [auth.oidc]")
+        issuer = _str(o, "issuer", "auth.oidc").rstrip("/")
+        acr = o.get("require_acr", [])
+        oidc = Oidc(
+            issuer=issuer,
+            internal_url=o.get("internal_url", issuer).rstrip("/"),
+            client_id=_str(o, "client_id", "auth.oidc"),
+            client_secret=_secret(o, "client_secret_file", "auth.oidc"),
+            require_amr_any=list(o.get("require_amr_any", [])),
+            require_acr=[acr] if isinstance(acr, str) else list(acr))
     return Auth(
+        oidc=oidc,
         enabled=enabled,
         intent_ttl_s=_int(table, "intent_ttl_s", "auth", 600),
         max_auth_age_s=_int(table, "max_auth_age_s", "auth", 120),

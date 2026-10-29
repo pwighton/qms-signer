@@ -5,10 +5,11 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1 to M4 and D1: the verifier, the checks of `main`,
+Status: milestones M1 to M5 and D1: the verifier, the checks of `main`,
 the demo infrastructure (`demo/README.md`), and the signing service with
-the "Forgejo password" method.  University login (OIDC, SAML) arrives with
-M5 and M6.
+the university login by OIDC and the "Forgejo password" method.  SAML
+arrives with M6.  What the institution's login system must do, and how
+each requirement is checked: `docs/login-system-requirements.md`.
 
 ## Setup
 
@@ -76,13 +77,19 @@ controlled branch and the signature tags, pushes back a deleted tag, and
 emails QA (and security, for tags) when what it finds changes.
 
 The web app identifies people through Forgejo and shows each pull
-request's signing page.  A person ticks the rows to sign, logs in again
-(M4: Forgejo username, password and authenticator code, `[auth] enabled =
-["forgejo"]` and allowed by the policy), and the service creates the
-signed, timestamped tags, pushes them atomically, checks them with the
-verifier, and emails a receipt (copied to QA).  Every step is in the
-hash-chained audit log; five failed logins within 15 minutes lock signing
-for 30 minutes and alert QA and security.
+request's signing page.  A person ticks the rows to sign and logs in
+again, by one of the methods switched on in `[auth] enabled` and allowed
+by the policy:
+- `oidc`: a forced login at the institution's OpenID Connect provider
+  (`[auth.oidc]`), whose signed ID token, bound to the signing by its nonce,
+  is kept in the evidence store with the provider's keys;
+- `forgejo`: the Forgejo username, password and authenticator code.
+
+The service then creates the signed, timestamped tags, pushes them
+atomically, checks them with the verifier, and emails a receipt (copied to
+QA).  Every step is in the hash-chained audit log; five failed logins
+within 15 minutes, or a login by someone else, alert QA and security.
+`/enroll` shows a person the identity values QA needs for the registry.
 
 ## Tests
 

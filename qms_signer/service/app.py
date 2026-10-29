@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import posixpath
+import secrets
 import time
 from datetime import datetime, timezone
 from functools import wraps
@@ -28,9 +29,10 @@ import requests
 from ..core import textcheck
 from ..core.docparse import CONFIG_KIND
 from ..core.errors import QmsError, ToolError
+from ..core.policy import auth_subject_matches, parse_registry
 from . import (apply as apply_mod, audit, ceremony, config as config_mod, db,
-               intents, notify, render_html)
-from .auth import base as auth_base, forgejo_pw
+               evidence, intents, notify, render_html)
+from .auth import base as auth_base, forgejo_pw, oidc
 from .forgejo import ForgejoError
 from .reconcile import STATUS_CONTEXT, PullState, evaluate_pull
 from .sessions import DatabaseSessions
@@ -47,16 +49,26 @@ PAGE_CSP = ("default-src 'none'; img-src 'self'; style-src 'self'; "
 FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 # Login methods for signing that this version provides, in the order
-# offered.  OIDC and SAML arrive with milestones M5 and M6.
-IMPLEMENTED = ("forgejo",)
+# offered.  SAML arrives with milestone M6.
+IMPLEMENTED = ("oidc", "forgejo")
 METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "University login",
                 "saml": "University login (SAML)"}
 
 
-def available_methods(cfg, policy):
-    """Methods switched on here, allowed by the policy, and implemented."""
-    return [m for m in IMPLEMENTED
-            if m in cfg.auth.enabled and m in policy.methods_allowed]
+def available_methods(cfg, policy, person=None):
+    """Methods switched on here, allowed by the policy, implemented, and,
+    for the university login, set up for this person in the registry."""
+    methods = []
+    for m in IMPLEMENTED:
+        if m not in cfg.auth.enabled or m not in policy.methods_allowed:
+            continue
+        if m == "oidc" and person is not None and not any(
+                dict(i).get("method") == "oidc"
+                and dict(i).get("iss") == cfg.auth.oidc.issuer
+                for i in person.identities):
+            continue
+        methods.append(m)
+    return methods
 
 
 def create_app(cfg=None, service=None):
@@ -315,7 +327,7 @@ def _routes(app, csrf, oauth):
                     None, render_html.source_html(text), None,
                     textcheck.scan(text))
         roles = state.config.policy.roles if state.config else {}
-        methods = (available_methods(svc.cfg, state.config.policy)
+        methods = (available_methods(svc.cfg, state.config.policy, person)
                    if state.config else [])
         return render_template(
             "pull.html", pr=pr, rc=rc, state=state, views=views,
@@ -431,6 +443,144 @@ def _items(state, person, chosen, now):
     return items
 
 
+def _oidc_on():
+    cfg = _svc().cfg
+    return "oidc" in cfg.auth.enabled and cfg.auth.oidc is not None
+
+
+def _provider():
+    svc = _svc()
+    if not hasattr(svc, "oidc_provider"):
+        svc.oidc_provider = oidc.Provider(svc.cfg.auth.oidc)
+    return svc.oidc_provider
+
+
+def _usable_intent(intent_id, method):
+    """The person's own intent, still new, offering this method; otherwise
+    the response to send instead."""
+    intent = _own_intent(intent_id)
+    if method not in intent.record["methods"]:
+        abort(404)
+    if intent.state != "new" or intent.expired:
+        return redirect(url_for("intent_page", intent_id=intent_id))
+    if auth_base.locked_until(_conn(), session["user"]["id"]):
+        return _message("Signing locked", "Too many failed logins: signing "
+                        "is locked for you for now.  QA has been told.",
+                        _pull_link(intent.record), 403)
+    return intent
+
+
+def _auth_failed(intent, method, e):
+    """Records a failed re-authentication; returns the lockout page if it
+    locked the person out, else None."""
+    svc = _svc()
+    conn = _conn()
+    user = session["user"]
+    audit.append(conn, "reauth.fail", method=method,
+                 forge_user_id=user["id"], intent=intent.id,
+                 reason=e.reason)
+    notify_cfg = svc.cfg.notify
+    if e.alert:
+        svc.notifier.send(
+            notify_cfg.qa + notify_cfg.security,
+            f"qms-signer: wrong person at a signing login for "
+            f"{user['username']}",
+            f"While {user['username']} (Forgejo account {user['id']}) was "
+            f"signing, the login was made by someone else: {e.reason}.\n\n"
+            "Nothing was signed.  Find out who was at the keyboard.")
+    if e.counts and auth_base.record_failure(conn, svc.cfg.auth, user["id"],
+                                             user["username"], e.reason):
+        audit.append(conn, "lockout", forge_user_id=user["id"],
+                     username=user["username"])
+        svc.notifier.send(
+            notify_cfg.qa + notify_cfg.security,
+            f"qms-signer: signing locked for {user['username']}",
+            f"Signing is locked for {user['username']} (Forgejo account "
+            f"{user['id']}) after {svc.cfg.auth.max_failures} failed logins "
+            f"within {svc.cfg.auth.failure_window_s // 60} minutes.  The "
+            f"last failure: {e.reason}.\n\nIf this was not them, someone "
+            "may be trying to sign in their name.")
+        return _message("Signing locked", "Too many failed logins: signing "
+                        f"is locked for you for "
+                        f"{svc.cfg.auth.lockout_s // 60} minutes.  QA has "
+                        "been told.", _pull_link(intent.record), 403)
+    return None
+
+
+def _auth_succeeded(intent, result):
+    conn = _conn()
+    audit.append(conn, "reauth.ok", method=result.method,
+                 forge_user_id=session["user"]["id"], intent=intent.id,
+                 subject=result.subject, evidence=result.evidence)
+    if not intents.authenticated(conn, intent.id, result.to_json()):
+        return redirect(url_for("intent_page", intent_id=intent.id))
+    return redirect(url_for("intent_apply", intent_id=intent.id))
+
+
+def _oidc_result(intent, flow):
+    """Steps 4's checks on the provider's reply; returns an AuthResult."""
+    svc = _svc()
+    cfg = svc.cfg.auth.oidc
+    provider = _provider()
+    raw = provider.exchange(request.args.get("code", ""),
+                            f"{svc.cfg.base_url}/auth/oidc/callback",
+                            flow["code_verifier"])
+    jwks = provider.keys()
+    claims = oidc.verify_id_token(raw, jwks, cfg, flow["nonce"])
+    when = oidc.auth_time(claims)
+    oidc.check_strength(claims, cfg)
+    subject = oidc.subject(claims, cfg)
+    # The person who logged in must be the person signing, by the registry
+    # the intent named (the one the signature will name).
+    rec = intent.record
+    mirror = svc.mirrors[rec["repo"]]
+    registry = parse_registry(mirror.repo.cat_blob(rec["registry"]))
+    signer = registry.people.get(rec["person"])
+    if signer is None or not auth_subject_matches(signer, "oidc", subject):
+        other = next((p.id for p in registry.people.values()
+                      if auth_subject_matches(p, "oidc", subject)), None)
+        raise auth_base.AuthFailure(
+            "The university login was made by someone else.  Nothing was "
+            "signed, and QA has been told.",
+            f"logged in as {other or 'an unknown account'} ({subject})",
+            alert=True)
+    skew = svc.cfg.auth.auth_skew_s
+    if not (intent.created - skew <= when <= time.time() + skew):
+        raise auth_base.AuthFailure(
+            "The university login did not ask you to log in again, so the "
+            "login cannot be used for signing.  Ask IT to check the login "
+            "system.", "auth_time is older than the intent", counts=False)
+    hexdigest = evidence.save(
+        svc.cfg.state_dir, "oidc", raw, jwks=jwks, issuer=cfg.issuer,
+        intent=intent.id, discovery=cfg.discovery_url)
+    return auth_base.AuthResult("oidc", subject, when,
+                                f"sha256:{hexdigest}")
+
+
+def _enroll_result(flow):
+    """The /enroll page with the person's university login identity."""
+    svc = _svc()
+    cfg = svc.cfg.auth.oidc
+    if request.args.get("error"):
+        return _message("Login not completed", "The university login was "
+                        "cancelled.", url_for("enroll"), 401)
+    try:
+        provider = _provider()
+        raw = provider.exchange(request.args.get("code", ""),
+                                f"{svc.cfg.base_url}/auth/oidc/callback",
+                                flow["code_verifier"])
+        claims = oidc.verify_id_token(raw, provider.keys(), cfg,
+                                      flow["nonce"])
+    except auth_base.AuthFailure as e:
+        return _message("Login not accepted", e.message, url_for("enroll"),
+                        401)
+    return render_template("enroll.html", oidc_on=True, identity={
+        "iss": cfg.issuer, "sub": claims["sub"],
+        "name": claims.get("name"), "email": claims.get("email"),
+        "username": claims.get("preferred_username")},
+        today=datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+
+
 def _signing_routes(app):
     @app.post("/r/<owner>/<name>/pulls/<int:number>/intent")
     @login_required
@@ -466,7 +616,7 @@ def _signing_routes(app):
         if state.problems or person is None:
             return _message("Cannot sign", "You cannot sign this pull "
                             "request.", back, 403)
-        methods = available_methods(svc.cfg, state.config.policy)
+        methods = available_methods(svc.cfg, state.config.policy, person)
         if not methods:
             return _message("No login method", "No login method for signing "
                             "is available here yet.", back, 409)
@@ -507,58 +657,88 @@ def _signing_routes(app):
     def intent_forgejo(intent_id):
         svc = _svc()
         conn = _conn()
-        intent = _own_intent(intent_id)
-        if "forgejo" not in intent.record["methods"]:
-            abort(404)
-        if intent.state != "new" or intent.expired:
-            return redirect(url_for("intent_page", intent_id=intent_id))
-        user = session["user"]
+        intent = _usable_intent(intent_id, "forgejo")
+        if not hasattr(intent, "record"):
+            return intent
         error = None
-        if auth_base.locked_until(conn, user["id"]):
-            return _message("Signing locked", "Too many failed logins: "
-                            "signing is locked for you for now.  QA has been "
-                            "told.", _pull_link(intent.record), 403)
         if request.method == "POST":
             try:
-                result = forgejo_pw.check(conn, svc.forgejo, user,
+                result = forgejo_pw.check(conn, svc.forgejo, session["user"],
                                           request.form,
                                           svc.cfg.auth.forgejo_source_ids)
             except auth_base.AuthFailure as e:
+                locked = _auth_failed(intent, "forgejo", e)
+                if locked:
+                    return locked
                 error = e.message
-                audit.append(conn, "reauth.fail", method="forgejo",
-                             forge_user_id=user["id"], intent=intent_id,
-                             reason=e.reason)
-                if e.counts and auth_base.record_failure(
-                        conn, svc.cfg.auth, user["id"], user["username"],
-                        e.reason):
-                    audit.append(conn, "lockout", forge_user_id=user["id"],
-                                 username=user["username"])
-                    notify_cfg = svc.cfg.notify
-                    svc.notifier.send(
-                        notify_cfg.qa + notify_cfg.security,
-                        f"qms-signer: signing locked for {user['username']}",
-                        f"Signing is locked for {user['username']} (Forgejo "
-                        f"account {user['id']}) after "
-                        f"{svc.cfg.auth.max_failures} failed logins within "
-                        f"{svc.cfg.auth.failure_window_s // 60} minutes.  "
-                        f"The last failure: {e.reason}.\n\nIf this was not "
-                        "them, someone may be trying to sign in their name.")
-                    return _message("Signing locked", "Too many failed "
-                                    "logins: signing is locked for you for "
-                                    f"{svc.cfg.auth.lockout_s // 60} minutes."
-                                    "  QA has been told.",
-                                    _pull_link(intent.record), 403)
             else:
-                audit.append(conn, "reauth.ok", method="forgejo",
-                             forge_user_id=user["id"], intent=intent_id,
-                             evidence=result.evidence)
-                if not intents.authenticated(conn, intent_id,
-                                             result.to_json()):
-                    return redirect(url_for("intent_page",
-                                            intent_id=intent_id))
-                return redirect(url_for("intent_apply", intent_id=intent_id))
+                return _auth_succeeded(intent, result)
         page = render_template("forgejo.html", intent=intent, error=error)
         return page, 401 if error else 200
+
+    @app.get("/intent/<intent_id>/oidc")
+    @login_required
+    def intent_oidc(intent_id):
+        svc = _svc()
+        intent = _usable_intent(intent_id, "oidc")
+        if not hasattr(intent, "record"):
+            return intent
+        # The intent's ID is the nonce: the provider's signed reply then
+        # names this signing and no other (design plan, Step 4).
+        return redirect(oidc.start(
+            _conn(), _provider(), f"{svc.cfg.base_url}/auth/oidc/callback",
+            purpose="sign", forge_user_id=session["user"]["id"],
+            nonce=intent.id, intent_id=intent.id))
+
+    @app.get("/auth/oidc/callback")
+    @login_required
+    def oidc_callback():
+        svc = _svc()
+        conn = _conn()
+        flow = oidc.take_flow(conn, request.args.get("state"))
+        if flow is None or flow["forge_user_id"] != session["user"]["id"]:
+            return _message("Login expired", "This login is not the one in "
+                            "progress, or it took too long.  Start again.",
+                            status=400)
+        if flow["purpose"] == "enroll":
+            return _enroll_result(flow)
+        intent = _usable_intent(flow["intent_id"], "oidc")
+        if not hasattr(intent, "record"):
+            return intent
+        if request.args.get("error"):
+            audit.append(conn, "reauth.fail", method="oidc",
+                         forge_user_id=session["user"]["id"],
+                         intent=intent.id,
+                         reason=f"provider: {request.args.get('error')}")
+            return _message("Login not completed", "The university login "
+                            "was cancelled or refused, so nothing was "
+                            "signed.", _pull_link(intent.record), 401)
+        try:
+            result = _oidc_result(intent, flow)
+        except auth_base.AuthFailure as e:
+            return _auth_failed(intent, "oidc", e) or _message(
+                "Login not accepted", e.message, _pull_link(intent.record),
+                401)
+        return _auth_succeeded(intent, result)
+
+    # --- enrolment: identity values for the registry ------------------------
+
+    @app.get("/enroll")
+    @login_required
+    def enroll():
+        return render_template("enroll.html", oidc_on=_oidc_on(),
+                               identity=None)
+
+    @app.get("/enroll/oidc")
+    @login_required
+    def enroll_oidc():
+        if not _oidc_on():
+            abort(404)
+        return redirect(oidc.start(
+            _conn(), _provider(),
+            f"{_svc().cfg.base_url}/auth/oidc/callback", purpose="enroll",
+            forge_user_id=session["user"]["id"],
+            nonce=secrets.token_urlsafe(24)))
 
     @app.get("/intent/<intent_id>/apply")
     @login_required
