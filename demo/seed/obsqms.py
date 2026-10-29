@@ -51,7 +51,9 @@ def release_files(bundle, effective):
     """The controlled documents and their media from the snapshot, ready for
     the first-release pull request: path -> bytes."""
     with tempfile.TemporaryDirectory(prefix="obs-qms-") as d:
-        subprocess.run(["git", "clone", "-q", str(bundle), d], check=True)
+        # The bundle has no HEAD: name the branch so git need not guess.
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "clone", "-q",
+                        "--branch", "main", str(bundle), d], check=True)
         subprocess.run(["git", "-C", d, "checkout", "-q", COMMIT], check=True)
         root = Path(d)
         files = {}
