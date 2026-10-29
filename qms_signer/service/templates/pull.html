@@ -7,8 +7,16 @@
 <p class="status status-{{ state.state }}"><strong>{{ context }}</strong>:
   {{ state.description }}</p>
 
-<p class="notice">This version of qms-signer shows what you could sign.
-Signing itself arrives with the next version.</p>
+{% if views and not methods %}
+<p class="notice">Signing needs a login method that this service has
+switched on and the policy allows.  University login arrives with the next
+version of qms-signer.</p>
+{% endif %}
+{% if locked %}
+<p class="warn">Signing is locked for you after too many failed logins.
+QA has been told.  Try again later, or ask QA.</p>
+{% endif %}
+{% set signing = methods and not locked and person is not none %}
 
 {% if person is none %}
 <p class="warn">You are not in the signer registry, so you cannot sign.  You
@@ -38,6 +46,16 @@ number; ask QA to update the registry.</p>
 <p class="links-note">Each document is shown from qms-signer's own copy,
 exactly as it would be signed.  Links in a document lead to content that is
 not part of what is signed.</p>
+{% endif %}
+
+{% if signing and yours %}
+<form method="post" action="{{ url_for('create_intent', owner=rc.owner,
+      name=rc.name, number=state.number) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="head" value="{{ state.head }}">
+<p class="sign-bar">Tick each row you want to sign, read the documents,
+then <button type="submit">Sign the ticked rows</button>  You will be asked
+to log in again.</p>
 {% endif %}
 
 {% for v in views %}
@@ -99,6 +117,9 @@ not part of what is signed.</p>
           (you){% endif %}, {{ row.signed_at | utc }}
         {% elif row.can_sign %}<strong>You can sign this row.</strong>
           {% if row.reason %}{{ row.reason }}.{% endif %}
+          {% if signing %}<label class="tick"><input type="checkbox"
+            name="row" value="{{ ds.label }}|{{ row.role }}"> Sign as
+            {{ row.role }}</label>{% endif %}
         {% else %}{{ row.reason }}.{% endif %}
       </td>
     </tr>
@@ -123,4 +144,8 @@ not part of what is signed.</p>
   {% endif %}
 </section>
 {% endfor %}
+{% if signing and yours %}
+<p><button type="submit">Sign the ticked rows</button></p>
+</form>
+{% endif %}
 {% endblock %}

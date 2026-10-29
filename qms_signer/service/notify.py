@@ -74,3 +74,22 @@ def alert(conn, notifier, repo, check_name, problems, to, context=""):
     notifier.send(to, subject, "\n".join(x for x in body if x is not None))
     db.record_alert(conn, repo, check_name, fp, problems)
     return outcome
+
+
+def receipt(notifier, to, cc, *, person_name, pull_url, intent_id, rows):
+    """The signer's receipt, copied to QA (design plan, Step 5).  `rows` are
+    apply.Signed.  If someone ever signs as a person without their
+    knowledge, they get an email they did not expect."""
+    lines = [f"{person_name},", "",
+             "You signed the following with your electronic signature, "
+             "which is legally binding in the same way as your handwritten "
+             "signature:", ""]
+    for r in rows:
+        rev = f", revision {r.revision}" if r.revision else ""
+        lines.append(f"- {r.document} {r.title}{rev}: {r.role} "
+                     f"({r.meaning}), {r.gen_time:%Y-%m-%d %H:%M:%S} UTC")
+    lines += ["", f"Pull request: {pull_url}", f"Intent: {intent_id}", "",
+              "If you did not sign these, tell QA and IT security at once."]
+    return notifier.send(list(to) + list(cc),
+                         f"qms-signer: receipt for {len(rows)} signature"
+                         f"{'s' if len(rows) != 1 else ''}", "\n".join(lines))

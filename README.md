@@ -5,10 +5,10 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1, M2, D1 and M3: the verifier, the checks of `main`,
-the demo infrastructure (`demo/README.md`), and the signing service without
-signing (it reports what each pull request needs and shows each person what
-they could sign).
+Status: milestones M1 to M4 and D1: the verifier, the checks of `main`,
+the demo infrastructure (`demo/README.md`), and the signing service with
+the "Forgejo password" method.  University login (OIDC, SAML) arrives with
+M5 and M6.
 
 ## Setup
 
@@ -62,17 +62,27 @@ qms-signer itself never calls one.
 qms-signer serve [--bind ADDR] [--workers N]   the web app (gunicorn)
 qms-signer worker [--once]                     sweeps and checks
 qms-signer check-config                        read and check the config
+qms-signer audit-verify                        check the audit log chain
+qms-signer unlock USERNAME                     end a signing lockout
 ```
 
 All three read `--config FILE`, `QMS_SIGNER_CONFIG`, or
 `/etc/qms-signer/config.toml` (the demo's setup step writes one; the design
 plan describes the sections).  The worker checks every open pull request
 into the controlled branch: the `qms/signatures` status and, when the state
-changes, a bot comment with a Sign link per row.  It also checks the
-controlled branch and the signature tags, and emails QA (and security, for
-tags) when what it finds changes.  The web app identifies people through
-Forgejo and shows each pull request's signing page.  Signing itself arrives
-with milestone M4.
+changes, a bot comment with a Sign link per row; once every row is signed
+it fills in the Approvals tables in one commit.  It also checks the
+controlled branch and the signature tags, pushes back a deleted tag, and
+emails QA (and security, for tags) when what it finds changes.
+
+The web app identifies people through Forgejo and shows each pull
+request's signing page.  A person ticks the rows to sign, logs in again
+(M4: Forgejo username, password and authenticator code, `[auth] enabled =
+["forgejo"]` and allowed by the policy), and the service creates the
+signed, timestamped tags, pushes them atomically, checks them with the
+verifier, and emails a receipt (copied to QA).  Every step is in the
+hash-chained audit log; five failed logins within 15 minutes lock signing
+for 30 minutes and alert QA and security.
 
 ## Tests
 

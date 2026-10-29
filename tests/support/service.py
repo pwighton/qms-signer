@@ -8,7 +8,8 @@ Emails are captured instead of sent.
 import subprocess
 from pathlib import Path
 
-from qms_signer.service.config import Config, Notify, RepoConfig
+from qms_signer.service.config import (Auth, Config, Notify, RepoConfig,
+                                       Signing)
 from qms_signer.service.worker import Service, Worker
 
 from tests.support.fake_forgejo import BOT, TOKEN, FakeForgejo
@@ -18,7 +19,7 @@ BASE_URL = "http://signer.test"
 
 
 class Harness:
-    def __init__(self, tmp_path, demo, fake):
+    def __init__(self, tmp_path, demo, fake, signing=None):
         self.demo = demo
         self.fake = fake
         self.remote = Path(tmp_path) / "remote.git"
@@ -35,6 +36,14 @@ class Harness:
             repos={FULL: RepoConfig(FULL, "main", demo.pins)},
             notify=Notify(qa=["carol@demo.localhost"],
                           security=["security@demo.localhost"]))
+        if signing:
+            # Signing with the Forgejo password method: the service key and
+            # the test TSA (conftest.py).
+            self.cfg.auth = Auth(enabled=["forgejo"])
+            self.cfg.signing = Signing(key_file=Path(signing["key"]),
+                                       tagger="qms-signer <qms-signer@"
+                                              "demo.localhost>")
+            self.cfg.tsa_urls = [signing["tsa"]]
         self.svc = Service(self.cfg, remote_url=lambda rc: str(self.remote))
         self.sent = []
         self.svc.notifier.send = (
@@ -52,11 +61,19 @@ class Harness:
     def branch(self, name):
         self.demo.git("checkout", "-q", "-B", name)
 
+    def remote_git(self, *args):
+        return subprocess.run(["git", "--git-dir", str(self.remote), *args],
+                              check=True, capture_output=True
+                              ).stdout.decode().strip()
+
     def open_pull(self, number, title="A change"):
-        """Publishes the demo's HEAD as pull request `number`."""
+        """Publishes the demo's HEAD as pull request `number`.  As in
+        Forgejo, refs/pull/<n>/head follows the branch, including the bot's
+        fill commit."""
         head = self.demo.head
-        self.push(f"HEAD:refs/heads/topic{number}",
-                  f"HEAD:refs/pull/{number}/head")
+        self.push(f"HEAD:refs/heads/topic{number}")
+        self.remote_git("symbolic-ref", f"refs/pull/{number}/head",
+                        f"refs/heads/topic{number}")
         if number in self.fake.pulls:
             self.fake.pulls[number]["head"]["sha"] = head
         else:
@@ -71,10 +88,10 @@ class Harness:
         return self.worker.check_pull(FULL, number)
 
 
-def make_harness(tmp_path, make_demo, **demo_kw):
+def make_harness(tmp_path, make_demo, signing=None, **demo_kw):
     demo_kw.setdefault("docs", ())
     demo = make_demo(**demo_kw)
     fake = FakeForgejo(FULL).start()
-    harness = Harness(tmp_path, demo, fake)
+    harness = Harness(tmp_path, demo, fake, signing)
     harness.publish_main()
     return harness

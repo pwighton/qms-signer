@@ -48,13 +48,14 @@ class Repo:
         env.update(self.extra_env)
         return env
 
-    def run(self, *args, input=None, check=True):
-        """Runs git and returns its standard output as bytes."""
+    def run(self, *args, input=None, check=True, env=None):
+        """Runs git and returns its standard output as bytes.  `env` adds
+        variables for this call only (for example GIT_INDEX_FILE)."""
         proc = subprocess.run(
             [GIT, "-C", self.path, *args],
             input=input,
             capture_output=True,
-            env=self._env(),
+            env={**self._env(), **(env or {})},
         )
         if check and proc.returncode != 0:
             err = proc.stderr.decode(errors="replace").strip()

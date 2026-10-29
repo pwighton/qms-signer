@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Log in to sign - qms-signer{% endblock %}
+{% block main %}
+<h1>You are about to sign</h1>
+{% include "_summary.html" %}
+<p>Your electronic signature is legally binding in the same way as your
+handwritten signature.  To sign, enter your Forgejo password again, and
+your authenticator code if you use one.</p>
+{% if error %}<p class="problems">{{ error }}</p>{% endif %}
+<form method="post" class="login" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Forgejo username <input name="username" required
+    autocapitalize="none" spellcheck="false"></label>
+  {# Not offered for autofill: the person enters their signature
+     components themselves (11.200(a)(1)). #}
+  <label>Password <input name="password" type="password" required
+    autocomplete="off"></label>
+  <label>Authenticator code <input name="code" inputmode="numeric"
+    autocomplete="one-time-code" maxlength="8"></label>
+  <button type="submit">Sign</button>
+</form>
+<p class="links-note">This page expires 10 minutes after you clicked Sign.
+Five wrong attempts lock signing for 30 minutes and alert QA.</p>
+{% endblock %}

@@ -96,6 +96,17 @@ class Forgejo:
 
     # --- with a person's OAuth2 token, during login -------------------------
 
+    def status_code(self, method, path, **kw):
+        """Only the HTTP status of a call (for the password checks)."""
+        headers = {"Accept": "application/json", **kw.pop("headers", {})}
+        try:
+            r = self.http.request(method, f"{self.base}{path}",
+                                  headers=headers, timeout=self.timeout,
+                                  **kw)
+        except requests.RequestException as e:
+            raise ForgejoError(f"{method} {path}: {e}") from None
+        return r.status_code, (r.json() if r.status_code == 200 else None)
+
     def userinfo(self, access_token):
         return self.call("GET", "/login/oauth/userinfo", bearer=access_token)
 

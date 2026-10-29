@@ -135,6 +135,21 @@ def load_config(repo, blobs):
     return Config(dict(blobs), policy, registry, allowed, roots), []
 
 
+def assets_at(repo, doc, tree, errors):
+    """The Asset lines for the files a document embeds, from `tree` (path ->
+    entry); a missing file is added to `errors`."""
+    assets = []
+    for path in doc.assets:
+        entry = tree.get(path)
+        if entry is None:
+            errors.append(f"embedded file {path} is missing")
+            continue
+        data = repo.cat_blob(entry.oid)
+        assets.append(Asset(path, entry.oid,
+                            hashlib.sha256(data).hexdigest()))
+    return assets
+
+
 def _tree(repo, commit):
     return {e.path: e for e in repo.ls_tree(commit) if e.type == "blob"}
 
@@ -413,16 +428,7 @@ class Verifier:
     # One document.
 
     def _assets(self, doc, tree, errors):
-        assets = []
-        for path in doc.assets:
-            entry = tree.get(path)
-            if entry is None:
-                errors.append(f"embedded file {path} is missing")
-                continue
-            data = self.repo.cat_blob(entry.oid)
-            assets.append(Asset(path, entry.oid,
-                                hashlib.sha256(data).hexdigest()))
-        return assets
+        return assets_at(self.repo, doc, tree, errors)
 
     def verify_document(self, doc, kind, tree, check_table=True):
         """Checks a document's signatures and, if asked, its table.

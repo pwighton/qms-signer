@@ -1,14 +1,19 @@
 """The service's SQLite database, shared by the web app and the worker.
 
-Milestone M3 uses three tables:
+The tables:
 - `queue`: work for the worker, added by webhooks;
 - `sessions`: the web sessions, kept here so that logging out really ends
   one;
 - `alerts`: what each check last reported to QA, so an alert is sent once
-  per change rather than on every run.
+  per change rather than on every run;
+- `intents`: what a person is about to sign, and how they then logged in
+  (design plan, Steps 3 to 5);
+- `failures`, `locks`, `totp_used`: failed logins, lockouts, and two-factor
+  codes already used (Step 4);
+- `audit`: the hash-chained audit log (audit.py).
 
-The design plan's other tables (intents, the audit log and so on) arrive
-with milestone M4.
+The OIDC and SAML tables (`auth_flows`, `saml_seen`) arrive with milestones
+M5 and M6.
 """
 
 import json
@@ -35,6 +40,42 @@ CREATE TABLE IF NOT EXISTS alerts (
     problems TEXT NOT NULL,
     sent REAL NOT NULL,
     PRIMARY KEY (repo, check_name)
+);
+CREATE TABLE IF NOT EXISTS intents (
+    id TEXT PRIMARY KEY,
+    forge_user_id INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    created REAL NOT NULL,
+    expires REAL NOT NULL,
+    state TEXT NOT NULL,
+    auth TEXT,
+    result TEXT
+);
+CREATE TABLE IF NOT EXISTS failures (
+    id INTEGER PRIMARY KEY,
+    forge_user_id INTEGER NOT NULL,
+    time REAL NOT NULL,
+    reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS locks (
+    forge_user_id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL,
+    until REAL NOT NULL,
+    reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS totp_used (
+    forge_user_id INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    used REAL NOT NULL,
+    PRIMARY KEY (forge_user_id, code_hash)
+);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY,
+    time TEXT NOT NULL,
+    event TEXT NOT NULL,
+    data TEXT NOT NULL,
+    prev TEXT NOT NULL,
+    hash TEXT NOT NULL
 );
 """
 

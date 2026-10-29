@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Sign - qms-signer{% endblock %}
+{% block main %}
+<h1>You are about to sign</h1>
+{% include "_summary.html" %}
+<p>Choose how to log in again:</p>
+<ul>
+  {% for m in methods %}
+  <li><a href="{{ url_for('intent_' + m, intent_id=intent.id) }}">{{
+    method_names[m] }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

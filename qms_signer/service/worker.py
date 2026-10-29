@@ -12,8 +12,8 @@ import logging
 import signal
 import time
 
-from ..core.errors import QmsError
-from . import db
+from ..core.errors import QmsError, ToolError
+from . import audit, db, fillcommit
 from .forgejo import Forgejo
 from .mirror import Mirror
 from .notify import Notifier, alert
@@ -68,11 +68,30 @@ class Worker:
                 "fills the tables on a branch of this repository"])
         else:
             state = evaluate_pull(mirror, number, head)
+            if fillcommit.files_to_fill(state):
+                state = self._fill(full, pr, mirror, state)
         posted = report_pull(self.svc.forgejo, self.cfg.base_url, state,
                              self.cfg.bot_user)
         log.info("%s#%s %s: %s%s", full, number, head[:12], state.description,
                  f" (posted {', '.join(posted)})" if posted else "")
         return state
+
+    def _fill(self, full, pr, mirror, state):
+        """Step 6: the fill commit, then the state of that commit.  Forgejo
+        moves the pull request's head ref a moment after a push, so the new
+        commit is checked directly rather than through the ref."""
+        number = pr["number"]
+        with mirror.lock():
+            commit = fillcommit.fill(mirror, state, pr["head"]["ref"],
+                                     self.cfg.signing.tagger)
+        if commit is None:
+            return state
+        audit.append(self.conn, "table.filled", repo=full, pull=number,
+                     commit=commit,
+                     documents=[d.label for d in state.documents])
+        log.info("%s#%s: filled the Approvals tables in %s", full, number,
+                 commit[:12])
+        return evaluate_pull(mirror, number, commit)
 
     def _wanted(self, pr, rc):
         return (pr.get("state") == "open"
@@ -103,17 +122,46 @@ class Worker:
 
     # --- the controlled branch and the tags ---------------------------------
 
+    def _restore(self, mirror, missing):
+        """Pushes tags missing from Forgejo again, from the mirror (Step 8,
+        check 2).  Returns the ones restored."""
+        refs = [f"{name}:{name}" for name in missing]
+        try:
+            mirror.repo.run("push", "--atomic", "--quiet", mirror.remote_url,
+                            *refs)
+        except ToolError as e:
+            log.error("%s: could not push missing tags again: %s",
+                      mirror.cfg.full_name, e)
+            return []
+        return list(missing)
+
     def check_branch(self, full):
         mirror = self.svc.mirrors[full]
         with mirror.lock():
             mirror.fetch_branch()
-            _, tag_problems = check_tags(mirror)
+            report, tag_problems = check_tags(mirror)
+            restored = self._restore(mirror, report.missing) \
+                if report.missing else []
+        tag_problems = [p + (" (pushed again from the service's copy)"
+                             if any(p.startswith(n.removeprefix("refs/tags/"))
+                                    for n in restored) else "")
+                        for p in tag_problems]
         commit, problems = check_branch(mirror)
         notify = self.cfg.notify
-        alert(self.conn, self.svc.notifier, full, "branch", problems,
-              notify.qa, context=f"Branch {mirror.cfg.branch} at {commit}.")
-        alert(self.conn, self.svc.notifier, full, "tags", tag_problems,
-              notify.qa + notify.security)
+        if alert(self.conn, self.svc.notifier, full, "branch", problems,
+                 notify.qa, context=f"Branch {mirror.cfg.branch} at "
+                 f"{commit}.") == "problems":
+            for p in problems:
+                event = ("anomaly.table_mismatch" if "Approvals row" in p
+                         else "anomaly.unsigned_on_main")
+                audit.append(self.conn, event, repo=full, commit=commit,
+                             problem=p)
+        if alert(self.conn, self.svc.notifier, full, "tags", tag_problems,
+                 notify.qa + notify.security) == "problems":
+            for p in tag_problems:
+                event = ("anomaly.tag_missing" if "missing" in p
+                         else "anomaly.tag_changed")
+                audit.append(self.conn, event, repo=full, problem=p)
         log.info("%s %s at %s: %s", full, mirror.cfg.branch,
                  (commit or "?")[:12],
                  f"{len(problems) + len(tag_problems)} problems"

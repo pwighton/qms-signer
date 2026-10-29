@@ -65,3 +65,14 @@ def harness(tmp_path, make_demo):
     h = make_harness(tmp_path, make_demo)
     yield h
     h.fake.stop()
+
+
+@pytest.fixture
+def signing_harness(tmp_path, make_demo, ssh_key, local_tsa):
+    """As `harness`, with the Forgejo password method switched on, the
+    service key, and the test TSA."""
+    from tests.support.service import make_harness
+    h = make_harness(tmp_path, make_demo,
+                     signing={"key": ssh_key.path, "tsa": local_tsa.url})
+    yield h
+    h.fake.stop()

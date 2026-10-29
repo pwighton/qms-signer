@@ -97,13 +97,15 @@ def test_a_deleted_tag_alerts_qa_and_security(harness):
     tag = h.demo.git("tag", "-l", "sig/SOP-002/*/approver/*")
     h.demo.git("--git-dir", str(h.remote), "tag", "-d", tag)
     _, tag_problems = h.worker.check_branch(FULL)
-    assert tag_problems == [f"{tag} is missing in Forgejo"]
+    assert tag_problems == [f"{tag} is missing in Forgejo (pushed again "
+                            "from the service's copy)"]
     to, subject, body = h.sent[-1]
     assert to == ["carol@demo.localhost", "security@demo.localhost"]
     assert f"- {tag} is missing in Forgejo" in body
-    # The mirror keeps its copy, so the document still checks out.
-    problems, _ = h.worker.check_branch(FULL)
-    assert problems == []
+    assert h.remote_git("tag", "-l", tag) == tag  # it is back
+    # The next check finds nothing missing, and says so.
+    assert h.worker.check_branch(FULL) == ([], [])
+    assert h.sent[-1][1] == f"qms-signer: problems fixed in {FULL}"
 
 
 def test_a_replaced_tag_is_reported_and_the_mirror_keeps_its_copy(harness):

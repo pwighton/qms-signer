@@ -2,8 +2,8 @@
 config), read with tomllib.
 
 Secrets are kept in separate files, named here, so the configuration itself
-can be shown and reviewed.  Sections for later milestones (`[signing]`,
-`[tsa]`, `[auth]`) are kept as read, for those milestones to check.
+can be shown and reviewed.  The OIDC and SAML settings (`[auth.oidc]`,
+`[auth.saml]`) are kept as read, for milestones M5 and M6 to check.
 """
 
 import tomllib
@@ -44,6 +44,28 @@ class Notify:
 
 
 @dataclass
+class Auth:
+    """Re-authentication settings (design plan, *Re-authentication
+    methods*)."""
+    enabled: list[str] = field(default_factory=list)
+    intent_ttl_s: int = 600
+    max_auth_age_s: int = 120
+    auth_skew_s: int = 60
+    max_failures: int = 5
+    failure_window_s: int = 900
+    lockout_s: int = 1800
+    max_items_per_reauth: int | None = None  # None: all rows of one PR
+    forgejo_source_ids: list[int] = field(default_factory=lambda: [0])
+
+
+@dataclass
+class Signing:
+    key_file: Path | None = None
+    principal: str = "qms-signing-service"
+    tagger: str = "qms-signer <qms-signer@localhost>"
+
+
+@dataclass
 class Config:
     base_url: str
     state_dir: Path
@@ -58,6 +80,9 @@ class Config:
     oauth2_client_secret: str
     repos: dict[str, RepoConfig]
     notify: Notify
+    auth: Auth = field(default_factory=Auth)
+    signing: Signing = field(default_factory=Signing)
+    tsa_urls: list[str] = field(default_factory=list)
     pr_sweep_s: int = 120
     main_check_s: int = 900
     session_minutes: int = 30
@@ -126,6 +151,45 @@ def _repos(doc):
     return repos
 
 
+METHODS = ("oidc", "saml", "forgejo")
+
+
+def _auth(doc):
+    table = doc.get("auth", {})
+    enabled = list(table.get("enabled", []))
+    for m in enabled:
+        if m not in METHODS:
+            raise ConfigError(f"[auth] enabled: unknown method {m!r}")
+    items = table.get("max_items_per_reauth")
+    if items is not None and (not isinstance(items, int) or items <= 0):
+        raise ConfigError("[auth] max_items_per_reauth must be a positive "
+                          "integer")
+    sources = table.get("forgejo", {}).get("allowed_source_ids", [0])
+    if not isinstance(sources, list) or not all(
+            isinstance(x, int) for x in sources):
+        raise ConfigError("[auth.forgejo] allowed_source_ids must be a list "
+                          "of integers")
+    return Auth(
+        enabled=enabled,
+        intent_ttl_s=_int(table, "intent_ttl_s", "auth", 600),
+        max_auth_age_s=_int(table, "max_auth_age_s", "auth", 120),
+        auth_skew_s=_int(table, "auth_skew_s", "auth", 60),
+        max_failures=_int(table, "max_failures", "auth", 5),
+        failure_window_s=_int(table, "failure_window_s", "auth", 900),
+        lockout_s=_int(table, "lockout_s", "auth", 1800),
+        max_items_per_reauth=items,
+        forgejo_source_ids=sources)
+
+
+def _signing(doc):
+    table = doc.get("signing", {})
+    key = table.get("key_file")
+    return Signing(
+        key_file=Path(key) if key else None,
+        principal=table.get("principal", "qms-signing-service"),
+        tagger=table.get("tagger", "qms-signer <qms-signer@localhost>"))
+
+
 def parse(text):
     try:
         doc = tomllib.loads(text)
@@ -158,6 +222,9 @@ def parse(text):
             qa=list(notify.get("qa", [])),
             security=list(notify.get("security", [])),
         ),
+        auth=_auth(doc),
+        signing=_signing(doc),
+        tsa_urls=list(doc.get("tsa", {}).get("urls", [])),
         pr_sweep_s=_int(timing, "pr_sweep_s", "timing", 120),
         main_check_s=_int(timing, "main_check_s", "timing", 900),
         session_minutes=_int(service, "session_minutes", "service", 30),

@@ -3,5 +3,6 @@
 {% block main %}
 <h1>{{ title }}</h1>
 <p>{{ message }}</p>
-{% if link %}<p><a href="{{ link }}">Open it in Forgejo</a></p>{% endif %}
+{% if link %}<p><a href="{{ link }}">{{ link_text or "Open it in Forgejo"
+  }}</a></p>{% endif %}
 {% endblock %}

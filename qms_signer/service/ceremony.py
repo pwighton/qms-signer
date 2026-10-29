@@ -13,6 +13,7 @@ Milestone M3 shows the page only; the Sign button arrives with M4.
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from ..core.requirements import Candidate
 from .reconcile import row_anchor
 
 
@@ -110,3 +111,39 @@ def document_view(pull, ds, person, now):
 def pull_view(pull, person, now):
     views = [document_view(pull, ds, person, now) for ds in pull.documents]
     return sorted(views, key=lambda v: not v.can_sign)
+
+
+class CannotSign(ValueError):
+    """A row the person ticked cannot be signed; the message says why."""
+
+
+def plan(pull, person, wanted, now):
+    """Checks the rows a person wants to sign, as (path, role) pairs, the
+    way the page offers them: the document is signable, the person may sign
+    a row of that role, separation of duties holds across the rows chosen
+    together, and a row of that role is still unsigned.  Returns
+    (DocState, role) pairs, or raises CannotSign."""
+    by_path = {d.path: d for d in pull.documents}
+    planned = {}
+    chosen = []
+    for path, role in wanted:
+        ds = by_path.get(path)
+        if ds is None or ds.result is None:
+            raise CannotSign(f"{path} is not part of this pull request")
+        if ds.problems:
+            raise CannotSign(f"{ds.label} cannot be signed: "
+                             + "; ".join(ds.problems))
+        mine = [r.filled_by for r in ds.rows
+                if r.filled_by and r.filled_by.person_id == person.id]
+        mine += planned.get(path, [])
+        reason = why_not(person, role, ds.kind, mine, set(), pull.config,
+                         now)
+        if reason:
+            raise CannotSign(f"{ds.label}, {role}: {reason}")
+        if not any(r.role == role and r.filled_by is None for r in ds.rows):
+            raise CannotSign(f"{ds.label}: every {role} row is signed "
+                             "already")
+        planned.setdefault(path, []).append(
+            Candidate("planned", role, person.id, now))
+        chosen.append((ds, role))
+    return chosen

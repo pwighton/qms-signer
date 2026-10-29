@@ -5,6 +5,7 @@ every write so tests can see what the service posted.  Git itself is a bare
 repository on disk, which the service's mirror fetches from directly.
 """
 
+import base64
 import json
 import re
 import threading
@@ -22,6 +23,10 @@ class FakeForgejo:
         self.statuses = {}  # sha -> [status JSON, oldest first]
         self.comments = {}  # number -> [comment JSON]
         self.readers = {}  # OAuth access token -> may read the repository
+        # Accounts for the password method: username -> id, password, the
+        # codes currently valid if two-factor is enrolled, login source,
+        # and access tokens (which Forgejo accepts in the password slot).
+        self.accounts = {}
         self.writes = []  # (method, path, body)
         self._next_id = 1000
         self._lock = threading.Lock()
@@ -38,6 +43,40 @@ class FakeForgejo:
             "base": {"ref": base, "repo": {"full_name": self.full_name}},
         }
         self.comments.setdefault(number, [])
+
+    def add_account(self, username, user_id, password, *, codes=None,
+                    source_id=0, tokens=()):
+        self.accounts[username] = {"id": user_id, "password": password,
+                                   "codes": codes, "source_id": source_id,
+                                   "tokens": set(tokens)}
+
+    def _user_api(self, auth, otp):
+        """GET /api/v1/user with a person's credentials, as Forgejo answers
+        it (Phase 0, item 3)."""
+        if auth.startswith("Bearer "):
+            token = auth.split(" ", 1)[1]
+            for name, a in self.accounts.items():
+                if token in a["tokens"]:
+                    return 200, self._user(name)
+            return 401, {"message": "invalid token"}
+        if not auth.startswith("Basic "):
+            return 403, {"message": "token does not have at least one of "
+                                    "required scope(s): [read:user]"}
+        user, _, password = base64.b64decode(auth[6:]).decode().partition(":")
+        a = self.accounts.get(user)
+        if a is None:
+            return 401, {"message": "user does not exist"}
+        if password in a["tokens"]:
+            return 200, self._user(user)  # no two-factor check (the hole)
+        if password != a["password"]:
+            return 401, {"message": "wrong password"}
+        if a["codes"] is not None and otp not in a["codes"]:
+            return 401, {"message": "OTP required"}
+        return 200, self._user(user)
+
+    def _user(self, name):
+        a = self.accounts[name]
+        return {"id": a["id"], "login": name, "source_id": a["source_id"]}
 
     def bot_comments(self, number):
         return [c["body"] for c in self.comments.get(number, [])
@@ -69,7 +108,12 @@ class FakeForgejo:
 
             def do_GET(self):
                 with fake._lock:
-                    code, obj = fake.get(urlparse(self.path), self._auth())
+                    url = urlparse(self.path)
+                    if url.path == "/api/v1/user":
+                        code, obj = fake._user_api(
+                            self._auth(), self.headers.get("X-Forgejo-OTP"))
+                    else:
+                        code, obj = fake.get(url, self._auth())
                 self._reply(code, obj)
 
             def do_POST(self):
@@ -96,10 +140,6 @@ class FakeForgejo:
     def get(self, url, auth):
         path, query = url.path, parse_qs(url.query)
         repo = f"/api/v1/repos/{self.full_name}"
-        if path == "/api/v1/user":
-            # The bot's token has no read:user scope, as in the demo.
-            return 403, {"message": "token does not have at least one of "
-                                    "required scope(s): [read:user]"}
         if path == repo and auth.startswith("Bearer "):
             if self.readers.get(auth.split(" ", 1)[1]):
                 return 200, {"full_name": self.full_name,

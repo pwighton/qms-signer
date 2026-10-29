@@ -226,3 +226,62 @@ def test_a_failed_send_is_tried_again(tmp_path):
         alert(conn, Broken(), "org/qms", "branch", ["A"], ["qa"])
     n = _Notifier()
     assert alert(conn, n, "org/qms", "branch", ["A"], ["qa"]) == "problems"
+
+
+# --- lockout and intents ----------------------------------------------------
+
+def test_failures_outside_the_window_do_not_count(tmp_path):
+    from qms_signer.service.auth import base
+    from qms_signer.service.config import Auth
+    conn = db.connect(tmp_path / "db.sqlite")
+    cfg = Auth()
+    for _ in range(4):
+        assert not base.record_failure(conn, cfg, 9, "bob", "wrong")
+    conn.execute("UPDATE failures SET time = time - 3600")
+    assert not base.record_failure(conn, cfg, 9, "bob", "wrong")
+    for _ in range(3):
+        base.record_failure(conn, cfg, 9, "bob", "wrong")
+    assert base.record_failure(conn, cfg, 9, "bob", "wrong")
+    assert base.locked_until(conn, 9)
+    assert base.locked_until(conn, 10) is None
+    assert not base.unlock(conn, "carol", by="qa")
+    assert base.unlock(conn, "bob", by="qa")
+    assert base.locked_until(conn, 9) is None
+
+
+def test_an_intent_moves_one_way_only(tmp_path):
+    from qms_signer.service import intents
+    conn = db.connect(tmp_path / "db.sqlite")
+    conn.execute("INSERT INTO intents (id, forge_user_id, record, created, "
+                 "expires, state) VALUES ('i1', 9, '{}', 0, 1e12, 'new')")
+    assert not intents.claim(conn, "i1")  # not authenticated yet
+    assert intents.authenticated(conn, "i1", {"method": "forgejo"})
+    assert not intents.authenticated(conn, "i1", {"method": "forgejo"})
+    assert intents.claim(conn, "i1")
+    assert not intents.claim(conn, "i1")  # used once only
+    intents.finish(conn, "i1", True, {"rows": []})
+    assert intents.load(conn, "i1").state == "applied"
+
+
+# --- the commands -----------------------------------------------------------
+
+def test_audit_verify_and_unlock_commands(tmp_path, capsys):
+    from qms_signer.cli.signer_main import main
+    from qms_signer.service import audit
+    from qms_signer.service.auth import base
+    from qms_signer.service.config import Auth
+    path = tmp_path / "config.toml"
+    path.write_text(_config_text(tmp_path))
+    cfg = config_mod.load(path)
+    cfg.state_dir.mkdir(parents=True)
+    conn = db.connect(cfg.db_path)
+    audit.append(conn, "identify", forge_user_id=9, username="bob")
+    assert main(["--config", str(path), "audit-verify"]) == 0
+    assert "1 entries; last hash" in capsys.readouterr().out
+    assert main(["--config", str(path), "unlock", "bob"]) == 1
+    for _ in range(5):
+        base.record_failure(conn, Auth(), 9, "bob", "wrong")
+    assert main(["--config", str(path), "unlock", "bob"]) == 0
+    conn.execute("UPDATE audit SET event = 'lockout' WHERE id = 1")
+    assert main(["--config", str(path), "audit-verify"]) == 1
+    assert "entry 1 has been changed" in capsys.readouterr().out

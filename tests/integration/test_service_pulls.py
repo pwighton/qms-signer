@@ -68,18 +68,14 @@ def test_a_signature_posts_a_new_comment_saying_what_changed(harness):
     assert "Bob Jones, 20" in second and " UTC | [Sign]" in second
 
 
-def test_all_signed_waits_for_the_table_then_succeeds(harness):
+def test_a_table_filled_by_hand_from_the_signatures_succeeds(harness):
     h = harness
     _open_with(h, {SOP_002: controlled_text(SOP_002)})
     for pid, role in (("p-alice", "Author"), ("p-bob", "Approver"),
                       ("p-carol", "QA Representative")):
         h.demo.sign(SOP_002, pid, role)
     h.push_tags()
-    h.check(1)
-    assert _status(h, h.demo.head) == (
-        "pending", "All 3 signatures; waiting for the Approvals tables to "
-        "be filled in")
-    h.demo.fill(SOP_002)
+    h.demo.fill(SOP_002)  # qms-verify fill, by the author
     head = h.open_pull(1)
     state = h.check(1)
     assert state.state == "success"

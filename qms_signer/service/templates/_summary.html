@@ -1,0 +1,19 @@
+{# What is about to be signed: shown on every page between Sign and the
+   receipt, with each row's meaning (11.50). #}
+<table class="rows">
+  <thead><tr><th>Document</th><th>Revision</th><th>Role</th>
+    <th>Meaning of your signature</th></tr></thead>
+  <tbody>
+  {% for i in intent.items %}
+  <tr>
+    <td>{{ i.document }} {{ i.title }}<br><code>{{ i.path }}</code></td>
+    <td>{{ i.revision or "" }}</td>
+    <td>{{ i.role }}</td>
+    <td>{{ i.meaning }}: &ldquo;{{ i.statement }}&rdquo;</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="links-note">Pull request {{ intent.record.repo }}
+#{{ intent.record.pull }}, at commit
+<code>{{ intent.record.head[:12] }}</code>.</p>

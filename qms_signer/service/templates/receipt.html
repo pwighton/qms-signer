@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Signed - qms-signer{% endblock %}
+{% block main %}
+<h1>Signed</h1>
+<p>You signed the following with your electronic signature.  A receipt has
+been emailed to you, with a copy to QA.</p>
+<table class="rows">
+  <thead><tr><th>Document</th><th>Role</th><th>Meaning</th>
+    <th>Signed at (timestamping authority)</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.document }} {{ r.title }}{% if r.revision %}, revision
+      {{ r.revision }}{% endif %}</td>
+    <td>{{ r.role }}</td>
+    <td>{{ r.meaning }}</td>
+    <td>{{ r.time }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><a href="{{ back }}">Back to the signing page</a> &middot;
+<a href="{{ pull_url }}">The pull request in Forgejo</a></p>
+{% endblock %}
