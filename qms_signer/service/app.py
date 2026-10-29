@@ -168,6 +168,10 @@ def _repo_or_404(owner, name):
 
 
 def _routes(app, csrf, oauth):
+    @app.get("/favicon.ico")
+    def favicon():
+        return "", 204
+
     @app.get("/")
     def index():
         cfg = _svc().cfg
@@ -633,7 +637,7 @@ def _signing_routes(app):
             _conn(), svc.cfg.auth.intent_ttl_s, person=person, pull=state,
             branch_commit=mirror.repo.rev_parse_commit(mirror.branch_ref),
             items=items, methods=methods)
-        return redirect(url_for("intent_page", intent_id=intent_id))
+        return redirect(url_for("intent_page", intent_id=intent_id), 303)
 
     @app.get("/intent/<intent_id>")
     @login_required
@@ -645,12 +649,13 @@ def _signing_routes(app):
             return _message("Start again", "This signing has expired or was "
                             "already used.  Go back to the pull request and "
                             "click Sign again.", _pull_link(intent.record))
-        methods = intent.record["methods"]
-        if len(methods) == 1:
-            return redirect(url_for(f"intent_{methods[0]}",
-                                    intent_id=intent_id))
+        # Always a page of its own, never a redirect onwards: browsers
+        # block a form whose redirects leave the site (the page's policy is
+        # form-action 'self'), and the signer sees once more what they are
+        # about to sign before logging in.
         return render_template("intent.html", intent=intent,
-                               methods=methods, method_names=METHOD_NAMES)
+                               methods=intent.record["methods"],
+                               method_names=METHOD_NAMES)
 
     @app.route("/intent/<intent_id>/forgejo", methods=["GET", "POST"])
     @login_required

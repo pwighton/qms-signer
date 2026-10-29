@@ -52,9 +52,10 @@ def to_provider(h, client, rows=("SOP-002|Approver",), name="bob"):
     service sends the browser to, and the intent ID."""
     r = start(h, client, list(rows))
     intent_id = intent_of(r)
-    r = client.get(r.headers["Location"])  # the intent page
-    assert r.headers["Location"].endswith(f"/intent/{intent_id}/oidc")
-    r = client.get(r.headers["Location"])
+    page = client.get(r.headers["Location"])  # "You are about to sign"
+    assert page.status_code == 200
+    assert f'href="/intent/{intent_id}/oidc"' in page.get_data(as_text=True)
+    r = client.get(f"/intent/{intent_id}/oidc")
     return r.headers["Location"], intent_id
 
 
@@ -258,3 +259,19 @@ def test_enroll_shows_the_values_for_the_registry(site):
     assert f"Subject {SUB['alice']}" in page
     assert (f'- {{method: oidc, iss: "{ISS}", sub: "{SUB["alice"]}"}}'
             in html.unescape(r.get_data(as_text=True)))
+
+
+def test_signing_never_redirects_a_form_off_the_site(site):
+    """Browsers block a form whose redirects leave the site (the page's
+    policy is form-action 'self'), so Sign must land on a page of our own;
+    the link to the login system is followed from there."""
+    client = login(site, "bob")
+    r = start(site, client, ["SOP-002|Approver"])
+    assert r.status_code == 303
+    assert r.headers["Location"].startswith("/intent/")
+    page = client.get(r.headers["Location"])
+    assert page.status_code == 200
+    text = _text(page)
+    assert "You are about to sign" in text
+    assert "Approval: \u201cI approve this document for use.\u201d" in text
+    assert "form-action 'self'" in page.headers["Content-Security-Policy"]

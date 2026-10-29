@@ -85,6 +85,9 @@ def sign(name, number, role):
     head = re.search(r'name="head" value="([0-9a-f]{40})"', page.text)[1]
     r = client.post(f"{page_url}/intent", data={
         "csrf_token": csrf, "head": head, "row": rows})
+    assert "You are about to sign" in r.text, r.text[:500]
+    link = re.search(r'href="(/intent/[0-9a-f]{64}/oidc)"', r.text)[1]
+    r = client.get(f"{SIGNER}{link}")
     # The forced login: Keycloak asks again although the session is open.
     assert "kc-form-login" in r.text, f"no forced login: {r.url}"
     r = keycloak_login(client, r, name, f"{name}-demo")

@@ -218,9 +218,11 @@ def _sign(w, key, row, password=None, code=None):
     html = page.text
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', html)[1]
     head = re.search(r'name="head" value="([0-9a-f]{40})"', html)[1]
-    form = client.post(f"{page_url}/intent", data={
+    page = client.post(f"{page_url}/intent", data={
         "csrf_token": csrf, "head": head, "row": [row]})
-    assert "/forgejo" in str(form.url), form.text[:500]
+    assert "You are about to sign" in page.text, page.text[:500]
+    link = re.search(r'href="(/intent/[0-9a-f]{64}/forgejo)"', page.text)[1]
+    form = client.get(f"{w.signer}{link}")
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', form.text)[1]
     return client.post(str(form.url), data={
         "csrf_token": csrf, "username": p.name,

@@ -106,3 +106,8 @@ form.login input {
   font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--line);
   border-radius: 6px;
 }
+a.button {
+  display: inline-block; padding: 0.4rem 1rem; border-radius: 6px;
+  background: var(--ok); color: #fff; text-decoration: none;
+  margin-right: 0.5rem;
+}

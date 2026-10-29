@@ -3,11 +3,14 @@
 {% block main %}
 <h1>You are about to sign</h1>
 {% include "_summary.html" %}
-<p>Choose how to log in again:</p>
-<ul>
+<p>Your electronic signature is legally binding in the same way as your
+handwritten signature.  To sign, log in again:</p>
+<p class="methods">
   {% for m in methods %}
-  <li><a href="{{ url_for('intent_' + m, intent_id=intent.id) }}">{{
-    method_names[m] }}</a></li>
+  <a class="button" href="{{ url_for('intent_' + m, intent_id=intent.id)
+    }}">{{ method_names[m] }}</a>
   {% endfor %}
-</ul>
+</p>
+<p class="links-note">You will be asked for your password even if you are
+logged in.  This page expires 10 minutes after you clicked Sign.</p>
 {% endblock %}

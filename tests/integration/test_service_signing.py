@@ -74,8 +74,9 @@ def sign(h, name, rows, password=None, code=None):
     """The whole ceremony; returns (client, intent ID, final reply)."""
     client = login(h, name)
     r = start(h, client, rows)
-    assert r.status_code == 302, r.get_data(as_text=True)
+    assert r.status_code == 303, r.get_data(as_text=True)
     intent_id = intent_of(r)
+    assert client.get(f"/intent/{intent_id}").status_code == 200
     r = enter(client, intent_id, username=name,
               password=password or f"{name}-pw", code=code or "")
     assert r.status_code == 302, r.get_data(as_text=True)
