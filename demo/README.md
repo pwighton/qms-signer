@@ -26,6 +26,13 @@ Forgejo's site admin is `qms-admin` / `qms-admin-demo-1`, a local account
 used only by setup and the tamper scripts.  All passwords and secrets here
 and in `.env` are for the demo only.
 
+**Wrong passwords at Keycloak.**  With university login the password is
+typed at Keycloak, so qms-signer never sees a wrong one.  Keycloak handles
+them: after 5 wrong passwords it locks the account for a minute (longer if
+it happens again) and emails the person after each one.  While locked, it
+still says only "Invalid username or password".  qms-signer's own lockout
+covers the Forgejo password method and logins by the wrong person.
+
 ## With Docker
 
 From this folder:
