@@ -35,7 +35,7 @@ from .auth import base as auth_base, forgejo_pw, oidc
 from .forgejo import ForgejoError
 from .reconcile import STATUS_CONTEXT, PullState, evaluate_pull
 from .sessions import DatabaseSessions
-from .worker import Service, is_fork
+from .worker import Service, fork_problem, is_fork
 
 log = logging.getLogger(__name__)
 
@@ -300,8 +300,8 @@ def _routes(app, csrf, oauth):
             mirror.sync_tags()
         head = mirror.pull_head(number)
         if is_fork(pr, rc.full_name):
-            state = PullState(rc.full_name, number, head=head, problems=[
-                "pull requests from forks cannot be signed"])
+            state = PullState(rc.full_name, number, head=head,
+                              problems=[fork_problem(rc.full_name)])
         else:
             state = evaluate_pull(mirror, number, head)
         uid = session["user"]["id"]

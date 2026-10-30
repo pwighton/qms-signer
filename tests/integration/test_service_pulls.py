@@ -277,7 +277,10 @@ def test_forks_cannot_be_signed(harness):
     h.fake.pulls[1]["head"]["repo"]["full_name"] = "someone/obs-qms"
     h.check(1)
     assert _status(h, head)[0] == "failure"
-    assert "forks cannot be signed" in h.fake.bot_comments(1)[-1]
+    comment = h.fake.bot_comments(1)[-1]
+    assert "This pull request comes from a fork, so it cannot be signed" \
+        in comment
+    assert "Create a new branch for this commit" in comment
 
 
 def test_pull_requests_into_other_branches_are_ignored(harness):

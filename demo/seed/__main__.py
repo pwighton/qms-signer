@@ -328,8 +328,11 @@ def protect(api):
             "status_check_contexts": ["qms/signatures"],
             "block_on_outdated_branch": True, "apply_to_admins": True,
             "enable_merge_whitelist": True, "merge_whitelist_teams": ["qa"]})
+    # A merged pull request's branch is no longer needed (WI-001).
+    api.call("PATCH", base, {"default_delete_branch_after_merge": True})
     log("protected sig/*, ts/*, audit/* (only the bot) and main (status "
-        "qms/signatures, up to date, only qa merges)")
+        "qms/signatures, up to date, only qa merges); branches are deleted "
+        "after merge by default")
 
 
 def hook_and_oauth_app(api, s):

@@ -210,6 +210,16 @@ def test_someone_not_in_the_registry_is_told_so(site):
         "SOP-002-approver-1"]
 
 
+def test_a_pull_request_from_a_fork_says_what_to_do(site):
+    site.fake.pulls[1]["head"]["repo"]["full_name"] = "alice/obs-qms"
+    login(site, 9, "bob")
+    html = " ".join(site.client.get(PAGE).get_data(as_text=True).split())
+    assert ("This pull request comes from a fork, so it cannot be signed"
+            in html)
+    assert f"which must be a branch of {FULL}." in html
+    assert 'name="row"' not in html
+
+
 def test_a_signed_row_shows_who_and_when(site):
     h = site
     h.demo.sign(SOP_002, "p-bob", "Approver")

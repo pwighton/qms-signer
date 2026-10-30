@@ -47,6 +47,16 @@ def is_fork(pr, full_name):
     return head_repo.get("full_name") != full_name
 
 
+def fork_problem(full_name):
+    """Why a pull request from a fork cannot be signed, and what to do."""
+    return ("This pull request comes from a fork, so it cannot be signed: "
+            "qms-signer fills in the Approvals tables on the pull request's "
+            f"branch, which must be a branch of {full_name}.  Close it and "
+            "open one from a branch here: in Forgejo's editor, choose "
+            '"Create a new branch for this commit and start a pull '
+            'request".')
+
+
 class Worker:
     def __init__(self, service):
         self.svc = service
@@ -63,9 +73,8 @@ class Worker:
             log.warning("%s#%s: head not fetched", full, number)
             return None
         if is_fork(pr, full):
-            state = PullState(full, number, head=head, problems=[
-                "pull requests from forks cannot be signed: the service "
-                "fills the tables on a branch of this repository"])
+            state = PullState(full, number, head=head,
+                              problems=[fork_problem(full)])
         else:
             state = evaluate_pull(mirror, number, head)
             if fillcommit.files_to_fill(state):
