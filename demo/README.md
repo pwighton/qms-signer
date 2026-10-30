@@ -1,6 +1,6 @@
 # The qms-signer demo
 
-Status: milestone M6.  People sign with the university login: on the
+Status: milestone M6.  People sign with the institution login: on the
 signing page they tick the rows and click "Sign the ticked rows", then
 "Login" (OIDC) or "Login (SAML)", and Keycloak asks for their password
 again even though they are logged in.  The walkthrough, `DEMO.md`, comes in
@@ -12,7 +12,7 @@ only).
 What you get: a Forgejo with the obs-qms repository, whose `main` holds
 only the `.qms/` files (the genesis commit), and pull request #1, "First
 release of the QMS", holding QM-001 and SOP-001 to SOP-016.  People log in
-to Forgejo through Keycloak, the demo's "university login".
+to Forgejo through Keycloak, the demo's "institution login".
 
 | Person | Login | Password | Role in the demo |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Forgejo's site admin is `qms-admin` / `qms-admin-demo-1`, a local account
 used only by setup and the tamper scripts.  All passwords and secrets here
 and in `.env` are for the demo only.
 
-**Wrong passwords at Keycloak.**  With university login the password is
+**Wrong passwords at Keycloak.**  With institution login the password is
 typed at Keycloak, so qms-signer never sees a wrong one.  Keycloak handles
 them: after 5 wrong passwords it locks the account for a minute (longer if
 it happens again) and emails the person after each one.  While locked, it

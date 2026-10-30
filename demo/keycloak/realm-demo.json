@@ -1,6 +1,6 @@
 {
   "realm": "demo",
-  "displayName": "Demo university login",
+  "displayName": "Demo institution login",
   "enabled": true,
   "sslRequired": "none",
   "bruteForceProtected": true,
@@ -14,7 +14,7 @@
     "host": "${QMS_SMTP_HOST:mailpit}",
     "port": "${QMS_SMTP_PORT:1025}",
     "from": "login@demo.localhost",
-    "fromDisplayName": "Demo university login"
+    "fromDisplayName": "Demo institution login"
   },
   "users": [
     {"id": "0a11ce00-0000-4000-8000-000000000001", "username": "alice",

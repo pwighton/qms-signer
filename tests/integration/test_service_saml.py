@@ -1,4 +1,4 @@
-"""Signing with the university login, SAML (design plan, Step 4 and
+"""Signing with the institution login, SAML (design plan, Step 4 and
 *Re-authentication methods*), against pysaml2's own identity provider: the
 forced login, the Response arriving without the session cookie, the
 checks on it, the person who logged in, and the evidence."""
@@ -161,7 +161,7 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
     h = site
     client, intent_id, r = sign_with(h, value=VALUE["carol"])
     assert r.status_code == 401
-    assert ("The university login was made by someone else. Nothing was "
+    assert ("The institution login was made by someone else. Nothing was "
             "signed, and this incident has been reported.") in _text(r)
     assert h.remote_git("tag", "-l") == ""
     to, subject, body = h.sent[-1]
@@ -279,7 +279,7 @@ def test_the_page_offers_saml_only_to_people_with_that_identity(site):
     reg = registry_with({"p-bob": {"identities": []}})
     h.demo.git("checkout", "-q", "main")
     h.demo.commit_config({".qms/signers.yaml": dump_yaml(reg)},
-                         "Bob has no university login")
+                         "Bob has no institution login")
     h.publish_main()
     h.push_tags()
     page = login(h, "bob").get(f"/r/{FULL}/pulls/1").get_data(as_text=True)

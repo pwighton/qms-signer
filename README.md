@@ -7,7 +7,7 @@ plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-pla
 
 Status: milestones M1 to M6 and D1: the verifier, the checks of `main`,
 the demo infrastructure (`demo/README.md`), and the signing service with
-the university login by OIDC or SAML and the "Forgejo password" method.
+the institution login by OIDC or SAML and the "Forgejo password" method.
 What the institution's login system must do, and how each requirement is
 checked: `docs/login-system-requirements.md`.
 

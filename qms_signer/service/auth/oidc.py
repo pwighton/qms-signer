@@ -1,4 +1,4 @@
-"""University login by OpenID Connect (design plan, *Re-authentication
+"""Institution login by OpenID Connect (design plan, *Re-authentication
 methods*).
 
 The request forces a fresh login (`prompt=login`, `max_age=0`), uses PKCE,
@@ -58,12 +58,12 @@ class Provider:
                 r.raise_for_status()
                 meta = r.json()
             except (requests.RequestException, ValueError) as e:
-                raise AuthFailure("The university login could not be "
+                raise AuthFailure("The institution login could not be "
                                   "reached.  Please try again shortly.",
                                   f"discovery failed: {e}",
                                   counts=False) from None
             if meta.get("issuer", "").rstrip("/") != self.cfg.issuer:
-                raise AuthFailure("The university login is misconfigured.",
+                raise AuthFailure("The institution login is misconfigured.",
                                   f"discovery names issuer "
                                   f"{meta.get('issuer')!r}", counts=False)
             self._meta, self._meta_at = meta, time.time()
@@ -77,7 +77,7 @@ class Provider:
             r.raise_for_status()
             return r.json()
         except (requests.RequestException, ValueError, KeyError) as e:
-            raise AuthFailure("The university login could not be reached.",
+            raise AuthFailure("The institution login could not be reached.",
                               f"keys could not be fetched: {e}",
                               counts=False) from None
 
@@ -103,18 +103,18 @@ class Provider:
                 auth=(self.cfg.client_id, self.cfg.client_secret),
                 timeout=self.timeout)
         except requests.RequestException as e:
-            raise AuthFailure("The university login could not be reached.",
+            raise AuthFailure("The institution login could not be reached.",
                               f"token request failed: {e}",
                               counts=False) from None
         if r.status_code != 200:
-            raise AuthFailure("The university login did not confirm the "
+            raise AuthFailure("The institution login did not confirm the "
                               "login.  Please try again.",
                               f"token endpoint answered {r.status_code}: "
                               f"{r.text[:200]}")
         try:
             return r.json()["id_token"]
         except (ValueError, KeyError):
-            raise AuthFailure("The university login did not confirm the "
+            raise AuthFailure("The institution login did not confirm the "
                               "login.", "no ID token in the reply") from None
 
 
@@ -158,7 +158,7 @@ def verify_id_token(raw, jwks, cfg, nonce, now=None):
         token = jwt.decode(raw, KeySet.import_key_set(jwks),
                            algorithms=list(SAFE_ALGORITHMS))
     except (JoseError, ValueError, TypeError) as e:
-        raise AuthFailure("The university login's reply could not be "
+        raise AuthFailure("The institution login's reply could not be "
                           "verified.", f"ID token signature: {e}") from None
     claims = token.claims
     registry = JWTClaimsRegistry(
@@ -171,15 +171,15 @@ def verify_id_token(raw, jwks, cfg, nonce, now=None):
     try:
         registry.validate(claims)
     except JoseError as e:
-        raise AuthFailure("The university login's reply could not be "
+        raise AuthFailure("The institution login's reply could not be "
                           "verified.", f"ID token claims: {e}") from None
     aud = claims["aud"]
     if isinstance(aud, list) and len(aud) > 1 and claims.get(
             "azp") != cfg.client_id:
-        raise AuthFailure("The university login's reply could not be "
+        raise AuthFailure("The institution login's reply could not be "
                           "verified.", "azp is not this service")
     if "azp" in claims and claims["azp"] != cfg.client_id:
-        raise AuthFailure("The university login's reply could not be "
+        raise AuthFailure("The institution login's reply could not be "
                           "verified.", "azp is not this service")
     return claims
 
@@ -202,7 +202,7 @@ def check_strength(claims, cfg):
 def auth_time(claims):
     value = claims.get("auth_time")
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise AuthFailure("The university login did not say when you "
+        raise AuthFailure("The institution login did not say when you "
                           "logged in, so the login cannot be used for "
                           "signing.", "the ID token has no auth_time",
                           counts=False)

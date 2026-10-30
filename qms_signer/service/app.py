@@ -3,7 +3,7 @@
 Identifying people through Forgejo, the webhook, the signing page, the
 document view and the health check; then signing: the intent, the
 re-authentication, applying the signatures, and the receipt, with three
-login methods: university login by OIDC or SAML, and the Forgejo password.
+login methods: institution login by OIDC or SAML, and the Forgejo password.
 """
 
 import hashlib
@@ -55,7 +55,7 @@ METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login",
 
 def available_methods(cfg, policy, person=None):
     """Methods switched on here, allowed by the policy, implemented, and,
-    for the university login, set up for this person in the registry."""
+    for the institution login, set up for this person in the registry."""
     methods = []
     for m in IMPLEMENTED:
         if m not in cfg.auth.enabled or m not in policy.methods_allowed:
@@ -576,7 +576,7 @@ def _check_person(intent, method, subject, login_system, account):
         other = next((p.id for p in registry.people.values()
                       if auth_subject_matches(p, method, subject)), None)
         raise auth_base.AuthFailure(
-            "The university login was made by someone else.  Nothing was "
+            "The institution login was made by someone else.  Nothing was "
             "signed, and this incident has been reported.",
             f"logged in as {other or 'an unknown account'} ({subject})",
             alert=True, details=[
@@ -592,7 +592,7 @@ def _check_time(intent, when):
     skew = _svc().cfg.auth.auth_skew_s
     if not (intent.created - skew <= when <= time.time() + skew):
         raise auth_base.AuthFailure(
-            "The university login did not ask you to log in again, so the "
+            "The institution login did not ask you to log in again, so the "
             "login cannot be used for signing.  Ask IT to check the login "
             "system.", "the login time is older than the intent",
             counts=False)
@@ -674,11 +674,11 @@ def _saml_enroll_result(flow):
 
 
 def _enroll_result(flow):
-    """The /enroll page with the person's university login identity."""
+    """The /enroll page with the person's institution login identity."""
     svc = _svc()
     cfg = svc.cfg.auth.oidc
     if request.args.get("error"):
-        return _message("Login not completed", "The university login was "
+        return _message("Login not completed", "The institution login was "
                         "cancelled.", url_for("enroll"), 401)
     try:
         provider = _provider()
@@ -829,7 +829,7 @@ def _signing_routes(app):
                          forge_user_id=session["user"]["id"],
                          intent=intent.id,
                          reason=f"provider: {request.args.get('error')}")
-            return _message("Login not completed", "The university login "
+            return _message("Login not completed", "The institution login "
                             "was cancelled or refused, so nothing was "
                             "signed.", _pull_link(intent.record), 401)
         try:

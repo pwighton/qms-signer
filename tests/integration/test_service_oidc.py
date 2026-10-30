@@ -1,4 +1,4 @@
-"""Signing with the university login, OIDC (design plan, Step 4 and
+"""Signing with the institution login, OIDC (design plan, Step 4 and
 *Re-authentication methods*), against a fake provider: the forced login,
 the checks on the ID token, the person who logged in, and the evidence."""
 
@@ -92,7 +92,7 @@ def test_the_login_request_forces_a_fresh_login_for_this_intent(site):
 
 # --- a good login -----------------------------------------------------------
 
-def test_bob_signs_with_the_university_login(site):
+def test_bob_signs_with_the_institution_login(site):
     h = site
     client, intent_id, r = sign_with(h)
     assert r.headers["Location"].endswith("/receipt"), _text(r)
@@ -130,7 +130,7 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
     h = site
     client, intent_id, r = sign_with(h, sub=SUB["carol"])
     assert r.status_code == 401
-    assert ("The university login was made by someone else. Nothing was "
+    assert ("The institution login was made by someone else. Nothing was "
             "signed, and this incident has been reported.") in _text(r)
     assert h.remote_git("tag", "-l") == ""
     to, subject, body = h.sent[-1]
@@ -257,7 +257,7 @@ def test_the_page_offers_oidc_only_to_people_with_that_identity(site):
     reg = registry_with({"p-bob": {"identities": []}})
     h.demo.git("checkout", "-q", "main")
     h.demo.commit_config({".qms/signers.yaml": dump_yaml(reg)},
-                         "Bob has no university login")
+                         "Bob has no institution login")
     h.publish_main()
     h.push_tags()
     html_page = login(h, "bob").get(f"/r/{FULL}/pulls/1").get_data(

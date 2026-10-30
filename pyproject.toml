@@ -23,7 +23,7 @@ service = [
     "gunicorn==26.2.0",
     "markdown-it-py==4.2.0",
 ]
-# University login by SAML; also needs the xmlsec1 program.
+# Institution login by SAML; also needs the xmlsec1 program.
 saml = ["pysaml2==7.5.5"]
 dev = ["pytest==9.1.1"]
 # The end-to-end tests in a real browser (tests/e2e/test_browser.py); then

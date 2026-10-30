@@ -1,7 +1,7 @@
 # What the login system must do
 
 qms-signer makes each signer log in again at the moment of signing.  With
-the university login (OIDC or SAML), that login happens at the
+the institution login (OIDC or SAML), that login happens at the
 institution's identity provider, which qms-signer does not control.
 Several Part 11 requirements therefore rest on the login system, not on
 qms-signer.  This document lists them, says why each is needed, and how it

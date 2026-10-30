@@ -1,5 +1,5 @@
 """The walkthrough's Scenarios 1 and 2, end to end in the running demo,
-with the university login (Keycloak).
+with the institution login (Keycloak).
 
 Scenario 1: Alice, Bob and Carol sign the first release (51 rows), Alice
 and Carol by OIDC and Bob by SAML; the bot fills the tables, Carol merges,
@@ -225,11 +225,11 @@ def test_scenario_2_revise_sop_002_with_a_substitute(admin, tmp_path,
     assert "Bob Jones" not in text.split("**Approvals**")[1].split("##")[0]
 
 
-def test_enroll_shows_alices_university_identity():
+def test_enroll_shows_alices_institution_identity():
     client = browser()
     forgejo_login_via_keycloak(client, FORGEJO, "alice", "alice-demo")
     page = forgejo_authorize_if_asked(client, client.get(f"{SIGNER}/enroll"))
-    assert "Show my university login identity" in " ".join(
+    assert "Show my institution login identity" in " ".join(
         page.text.split())
     r = client.get(f"{SIGNER}/enroll/oidc")
     r = keycloak_login(client, r, "alice", "alice-demo")

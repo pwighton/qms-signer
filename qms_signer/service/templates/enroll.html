@@ -14,7 +14,7 @@ recognise your logins.  It does not change the registry.</p>
 </dl>
 
 {% if identity %}
-<h2>University login{% if identity.method == "saml" %} (SAML){% endif %}</h2>
+<h2>Institution login{% if identity.method == "saml" %} (SAML){% endif %}</h2>
 <dl class="meta">
   {% if identity.method == "oidc" %}
   <dt>Issuer</dt><dd><code>{{ identity.iss }}</code></dd>
@@ -46,13 +46,13 @@ official document, the roles, and the training and credentials records:</p>
 {% endif %}
 
 {% if oidc_on or saml_on %}
-<p>Log in to the university login once more, so the service can read the
+<p>Log in to the institution login once more, so the service can read the
 identity it reports for you:</p>
 <p class="methods">
   {% if oidc_on %}<a class="button" href="{{ url_for('enroll_oidc') }}">Show
-  my university login identity</a>{% endif %}
+  my institution login identity</a>{% endif %}
   {% if saml_on %}<a class="button" href="{{ url_for('enroll_saml') }}">Show
-  my university login identity (SAML)</a>{% endif %}
+  my institution login identity (SAML)</a>{% endif %}
 </p>
 {% endif %}
 {% endblock %}

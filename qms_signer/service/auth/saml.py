@@ -1,4 +1,4 @@
-"""University login by SAML (design plan, *Re-authentication methods*).
+"""Institution login by SAML (design plan, *Re-authentication methods*).
 
 The AuthnRequest forces a fresh login (`ForceAuthn`), and its ID is the
 intent's ID plus a random part.  The identity provider's signed Response
@@ -46,7 +46,7 @@ FLOW_TTL_S = 600
 LEEWAY_S = 60
 MAX_RESPONSE = 256 * 1024
 RESPONSE_TAG = "{urn:oasis:names:tc:SAML:2.0:protocol}Response"
-UNVERIFIED = "The university login's reply could not be verified."
+UNVERIFIED = "The institution login's reply could not be verified."
 
 
 class Provider:
@@ -70,7 +70,7 @@ class Provider:
                                  timeout=self.timeout)
                 r.raise_for_status()
             except requests.RequestException as e:
-                raise AuthFailure("The university login could not be "
+                raise AuthFailure("The institution login could not be "
                                   "reached.  Please try again shortly.",
                                   f"SAML metadata: {e}",
                                   counts=False) from None
@@ -102,12 +102,12 @@ class Provider:
         try:
             client = Saml2Client(config=SPConfig().load(conf))
         except Exception as e:  # pysaml2 has no single error type for this
-            raise AuthFailure("The university login is misconfigured.",
+            raise AuthFailure("The institution login is misconfigured.",
                               f"SAML metadata unusable: {e}",
                               counts=False) from None
         if self.cfg.idp_entity_id not in (
                 client.metadata.identity_providers()):
-            raise AuthFailure("The university login is misconfigured.",
+            raise AuthFailure("The institution login is misconfigured.",
                               f"the SAML metadata does not describe "
                               f"{self.cfg.idp_entity_id}", counts=False)
         return client
@@ -130,7 +130,7 @@ class Provider:
         except AuthFailure:
             raise
         except StatusError as e:
-            raise AuthFailure("The university login was cancelled or "
+            raise AuthFailure("The institution login was cancelled or "
                               "refused, so nothing was signed.",
                               f"SAML status: {e}", counts=False) from None
         except Exception as e:  # pysaml2 signals a bad reply many ways
@@ -207,7 +207,7 @@ def first_use(conn, resp):
         conn.execute("INSERT INTO saml_seen (assertion_id, until) VALUES "
                      "(?, ?)", (resp.assertion.id, until))
     except sqlite3.IntegrityError:
-        raise AuthFailure("The university login's reply has been used "
+        raise AuthFailure("The institution login's reply has been used "
                           "already.", "SAML assertion replayed") from None
 
 
@@ -224,19 +224,19 @@ def account(resp, cfg):
     if cfg.subject_attribute:
         values = resp.ava.get(cfg.subject_attribute) or []
         if len(values) != 1:
-            raise AuthFailure("The university login did not say who you "
+            raise AuthFailure("The institution login did not say who you "
                               "are.", f"attribute {cfg.subject_attribute} "
                               f"has {len(values)} values", counts=False)
         value = values[0]
     else:
         nameid = resp.name_id
         if nameid is None or nameid.format != NAMEID_FORMAT_PERSISTENT:
-            raise AuthFailure("The university login did not say who you "
+            raise AuthFailure("The institution login did not say who you "
                               "are.", "no persistent NameID", counts=False)
         value = nameid.text
     if not isinstance(value, str) or not value.isprintable() or (
             "; " in value):
-        raise AuthFailure("The university login did not say who you are.",
+        raise AuthFailure("The institution login did not say who you are.",
                           f"unusable subject value {value!r}", counts=False)
     return value
 
@@ -251,7 +251,7 @@ def subject(resp, cfg):
 def authn_instant(resp):
     info = resp.authn_info()
     if not info or not info[0][2]:
-        raise AuthFailure("The university login did not say when you "
+        raise AuthFailure("The institution login did not say when you "
                           "logged in, so the login cannot be used for "
                           "signing.", "no AuthnInstant", counts=False)
     return float(calendar.timegm(str_to_time(info[0][2])))
