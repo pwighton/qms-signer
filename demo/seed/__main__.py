@@ -328,10 +328,19 @@ def protect(api):
             "status_check_contexts": ["qms/signatures"],
             "block_on_outdated_branch": True, "apply_to_admins": True,
             "enable_merge_whitelist": True, "merge_whitelist_teams": ["qa"]})
-    # A merged pull request's branch is no longer needed (WI-001).
-    api.call("PATCH", base, {"default_delete_branch_after_merge": True})
+    # Merge styles that add one commit per pull request to main's
+    # first-parent history.  Rebase and fast-forward, and fast-forward only,
+    # would put every draft commit, and the bot's, on main itself.  A merged
+    # pull request's branch is no longer needed (WI-001).
+    api.call("PATCH", base, {
+        "allow_merge_commits": True, "allow_rebase_explicit": True,
+        "allow_squash_merge": True, "allow_rebase": False,
+        "allow_fast_forward_only_merge": False,
+        "default_merge_style": "merge",
+        "default_delete_branch_after_merge": True})
     log("protected sig/*, ts/*, audit/* (only the bot) and main (status "
-        "qms/signatures, up to date, only qa merges); branches are deleted "
+        "qms/signatures, up to date, only qa merges); merge styles: merge "
+        "commit, rebase then merge commit, squash; branches are deleted "
         "after merge by default")
 
 

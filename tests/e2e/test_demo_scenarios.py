@@ -4,7 +4,8 @@ with the institution login (Keycloak).
 Scenario 1: Alice, Bob and Carol sign the first release (51 rows), Alice
 and Carol by OIDC and Bob by SAML; the bot fills the tables, Carol merges,
 and main checks out.  Scenario 2: Alice revises SOP-002, Dave approves in
-Bob's place, and the table then names Dave.
+Bob's place, and the table then names Dave.  Between them, the tests merge
+in each of the three merge styles the demo allows.
 
 These tests change the demo: run them on a fresh one, after the D1 and M3
 checks (pytest runs the files in name order):
@@ -34,6 +35,7 @@ from tests.support.forgejo_local import Admin
 pytestmark = needs_demo
 
 SOP_002 = "SOP-002--Document_and_Records_Controls_Procedure.md"
+SOP_003 = "SOP-003--Risk_Management_and_Quality_Risk_Management_Procedure.md"
 KEYCLOAK_IDS = {"alice": "0a11ce00-0000-4000-8000-000000000001",
                 "bob": "0b0b0000-0000-4000-8000-000000000002"}
 
@@ -98,15 +100,44 @@ def sign(name, number, role, method="oidc"):
     return r, len(rows)
 
 
-def merge_as(admin, user, number):
+def merge_as(admin, user, number, style="merge"):
     for _ in range(60):
         r = httpx.post(f"{FORGEJO}/api/v1/repos/{REPO}/pulls/{number}/merge",
-                       json={"Do": "merge"}, auth=admin.auth,
+                       json={"Do": style}, auth=admin.auth,
                        headers={"Sudo": user}, timeout=30)
         if r.status_code != 405 or "try again later" not in r.text:
             return r
         time.sleep(1)
     return r
+
+
+def revise(admin, path, branch, note, change):
+    """Alice makes revision 2 of a released document, in Forgejo's editor,
+    on a new branch, and opens a pull request; returns its number."""
+    url = f"/repos/{REPO}/contents/{path}"
+    current = admin.api("GET", f"{url}?ref=main")
+    text = base64.b64decode(current["content"]).decode()
+    text = text.replace("- Revision: 1", "- Revision: 2", 1)
+    text = re.sub(r"- Effective date: \S+", "- Effective date: 2026-12-01",
+                  text, count=1)
+    text = text.replace(
+        "|  |  |  | Initial release |  |",
+        "|  |  |  | Initial release |  |\n"
+        f"| 2 | 2026-12-01 | Alice Smith | {note} | No |", 1)
+    admin.api("PUT", url, {
+        "branch": "main", "new_branch": branch, "sha": current["sha"],
+        "message": f"{path[:7]} revision 2",
+        "content": base64.b64encode(change(text).encode()).decode()},
+        sudo="alice")
+    pr = admin.api("POST", f"/repos/{REPO}/pulls", {
+        "title": f"{path[:7]} revision 2", "head": branch, "base": "main"},
+        sudo="alice")
+    return pr["number"]
+
+
+def main_commit(admin):
+    sha = admin.api("GET", f"/repos/{REPO}/branches/main")["commit"]["id"]
+    return admin.api("GET", f"/repos/{REPO}/git/commits/{sha}")
 
 
 def verify_main(tmp_path, capsys):
@@ -183,27 +214,10 @@ def test_scenario_1_first_release(admin, tmp_path, capsys):
 
 def test_scenario_2_revise_sop_002_with_a_substitute(admin, tmp_path,
                                                      capsys):
-    path = f"/repos/{REPO}/contents/{SOP_002}"
-    current = admin.api("GET", f"{path}?ref=main")
-    text = base64.b64decode(current["content"]).decode()
-    text = text.replace("- Revision: 1", "- Revision: 2", 1)
-    text = re.sub(r"- Effective date: \S+", "- Effective date: 2026-12-01",
-                  text, count=1)
-    text = text.replace(
-        "|  |  |  | Initial release |  |",
-        "|  |  |  | Initial release |  |\n"
-        "| 2 | 2026-12-01 | Alice Smith | Clarified the purpose | No |", 1)
-    text = text.replace("integrity, traceability and compliance",
-                        "integrity, traceability, and compliance", 1)
-    # Alice edits in Forgejo, on a new branch, and opens a pull request.
-    admin.api("PUT", path, {
-        "branch": "main", "new_branch": "sop-002-rev-2",
-        "sha": current["sha"], "message": "SOP-002 revision 2",
-        "content": base64.b64encode(text.encode()).decode()}, sudo="alice")
-    pr = admin.api("POST", f"/repos/{REPO}/pulls", {
-        "title": "SOP-002 revision 2", "head": "sop-002-rev-2",
-        "base": "main"}, sudo="alice")
-    number = pr["number"]
+    number = revise(admin, SOP_002, "sop-002-rev-2", "Clarified the purpose",
+                    lambda text: text.replace(
+                        "integrity, traceability and compliance",
+                        "integrity, traceability, and compliance", 1))
     comment = wait_for("the bot comment", lambda: bot_comment(admin, number))
     assert "**Signatures: 0 of 3**" in comment
     assert ("SOP-002: the Approvals table still shows earlier "
@@ -215,14 +229,49 @@ def test_scenario_2_revise_sop_002_with_a_substitute(admin, tmp_path,
     sign("carol", number, "QA Representative")
     wait_for("success", lambda: status(admin, number) == (
         "success", "All 3 signatures; tables filled in"), timeout=180)
-    r = merge_as(admin, "carol", number)
+    # A squash merge: one commit on main, exactly the signed content with
+    # its table filled in.
+    r = merge_as(admin, "carol", number, style="squash")
     assert r.status_code == 200, r.text
+    assert len(main_commit(admin)["parents"]) == 1
 
     code, out, clone = verify_main(tmp_path, capsys)
     assert code == 0, out
     text = (clone / SOP_002).read_text()
     assert "| Approver | Dave Lee | Signed electronically (Approval), " in text
     assert "Bob Jones" not in text.split("**Approvals**")[1].split("##")[0]
+
+
+def test_merge_styles(admin, tmp_path, capsys):
+    """The merge styles that add one commit per pull request to main's
+    first-parent history are allowed: a merge commit (Scenario 1), a squash
+    commit (Scenario 2), and rebase then a merge commit (here).  Rebase and
+    fast-forward, and fast-forward only, would put every draft commit, and
+    the bot's, on main itself, so the demo switches them off."""
+    number = revise(admin, SOP_003, "sop-003-rev-2", "Added a closing note",
+                    lambda text: text.rstrip("\n")
+                    + "\n\nThis revision tests the merge styles.\n")
+    wait_for("the bot comment", lambda: bot_comment(admin, number))
+    sign("alice", number, "Author")
+    sign("bob", number, "Approver")
+    sign("carol", number, "QA Representative")
+    wait_for("success", lambda: status(admin, number) == (
+        "success", "All 3 signatures; tables filled in"), timeout=180)
+    for style in ("rebase", "fast-forward-only"):
+        r = merge_as(admin, "carol", number, style=style)
+        assert r.status_code == 405, r.text
+        assert "not an allowed merge style" in r.text
+    head = admin.api("GET", f"/repos/{REPO}/pulls/{number}")["head"]["sha"]
+    r = merge_as(admin, "carol", number, style="rebase-merge")
+    assert r.status_code == 200, r.text
+    # The pull request's commits are kept as they were, behind the merge.
+    parents = [p["sha"] for p in main_commit(admin)["parents"]]
+    assert len(parents) == 2 and parents[1] == head
+
+    code, out, clone = verify_main(tmp_path, capsys)
+    assert code == 0, out
+    assert "This revision tests the merge styles." in (
+        clone / SOP_003).read_text()
 
 
 def test_enroll_shows_alices_institution_identity():
