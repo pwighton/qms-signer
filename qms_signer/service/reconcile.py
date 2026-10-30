@@ -493,7 +493,7 @@ def check_branch(mirror):
 
 def check_tags(mirror):
     """Signature tags missing from Forgejo, or different there (Step 8,
-    check 2).  Restoring them needs the push code of milestone M4."""
+    check 2).  The worker pushes missing ones again (`Worker._restore`)."""
     report = mirror.sync_tags()
     problems = [f"{n.removeprefix('refs/tags/')} is missing in Forgejo"
                 for n in report.missing]
