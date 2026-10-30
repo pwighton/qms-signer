@@ -7,14 +7,12 @@
 handwritten signature.  To sign, enter your Forgejo password again, and
 your authenticator code if you use one.</p>
 {% if error %}<p class="problems">{{ error }}</p>{% endif %}
-<form method="post" class="login" autocomplete="off">
+<form method="post" class="login">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Forgejo username <input name="username" required
-    autocapitalize="none" spellcheck="false"></label>
-  {# Not offered for autofill: the person enters their signature
-     components themselves (11.200(a)(1)). #}
+    autocomplete="username" autocapitalize="none" spellcheck="false"></label>
   <label>Password <input name="password" type="password" required
-    autocomplete="off"></label>
+    autocomplete="current-password"></label>
   <label>Authenticator code <input name="code" inputmode="numeric"
     autocomplete="one-time-code" maxlength="8"></label>
   <button type="submit">Sign</button>
