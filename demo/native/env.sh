@@ -14,6 +14,7 @@ export KEYCLOAK_HOME=$opt/keycloak-26.8.1
 export JAVA_HOME=$opt/jdk-25.0.4.1+1
 export TSA_BIN=$opt/timestamp-server-2.1.4/timestamp-server
 export MAILPIT_BIN=$opt/mailpit-1.31.5/mailpit
+export QMS_XMLSEC1=$opt/xmlsec1-env/bin/xmlsec1
 
 # Ports.  QMS_NATIVE_PORT_OFFSET moves them all, so native mode can run
 # beside the compose demo (for example 10000: Forgejo on 13000).  Use the

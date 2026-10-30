@@ -5,9 +5,8 @@ Every document and every row is shown, each marked as signed (by whom and
 when), as a row this person can sign, or with the reason they cannot.
 Documents with rows they can sign come first.  Who may sign is decided by
 the registry and policy in force on the controlled branch, as for the
-signatures themselves.
-
-Milestone M3 shows the page only; the Sign button arrives with M4.
+signatures themselves.  `plan` checks the rows ticked, both when Sign is
+clicked and again just before the signatures are made.
 """
 
 from dataclasses import dataclass, field

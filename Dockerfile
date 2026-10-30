@@ -16,7 +16,7 @@ COPY qms_signer ./qms_signer
 # the direct ones are; pip 26 or later has --uploaded-prior-to.
 RUN pip install --no-cache-dir pip==26.2.1 \
  && pip install --no-cache-dir --uploaded-prior-to 2026-10-15T00:00:00Z \
-        '.[service]'
+        '.[service,saml]'
 COPY demo ./demo
 
 # Named volumes take the ownership of their mount points from the image.

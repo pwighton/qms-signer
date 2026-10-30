@@ -89,6 +89,8 @@ class Settings:
         self.oidc_secret = env("QMS_SIGNER_OIDC_SECRET",
                                "qms-signer-oidc-demo-secret")
         self.state = Path(env("QMS_STATE_DIR", "/state"))
+        # Native mode: xmlsec1 is not on PATH (docs/phase0.md).
+        self.xmlsec1 = env("QMS_XMLSEC1")
         self.bundle = Path(env("QMS_OBS_QMS_BUNDLE",
                                "/app/demo/obs-qms.bundle"))
         self.pr_sweep_s = int(env("QMS_PR_SWEEP_S", "15"))
@@ -360,9 +362,9 @@ def write_config(s, pins, client_id):
     (s.state / "pins.toml").write_text(pins.to_toml())
     blobs = "\n".join(f'"{p}" = "{pins.blobs[p]}"' for p in QMS_FILES)
     state = s.state
+    xmlsec = f'\nxmlsec_binary = "{s.xmlsec1}"' if s.xmlsec1 else ""
     config = f"""\
 # qms-signer configuration for the demo, written by the setup step.
-# Milestones M3 to M6 read it.
 
 [service]
 base_url = "{s.signer_public}"
@@ -406,8 +408,9 @@ client_secret_file = "{state}/oidc-client-secret"
 
 [auth.saml]
 sp_entity_id = "qms-signer-saml"
+idp_entity_id = "{s.issuer}"
 idp_metadata_url = "{s.keycloak}/realms/demo/protocol/saml/descriptor"
-subject_attribute = "kc_user_id"
+subject_attribute = "kc_user_id"{xmlsec}
 
 [notify]
 smtp_host = "{s.smtp_host}"

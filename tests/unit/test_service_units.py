@@ -84,6 +84,33 @@ def test_configuration_errors_are_clear(tmp_path, old, new, message):
         config_mod.parse(_config_text(tmp_path, **{old: new}))
 
 
+SAML_CONFIG = """
+[auth]
+enabled = ["saml"]
+
+[auth.saml]
+sp_entity_id = "qms-signer-saml"
+idp_entity_id = "https://login.example.edu/idp"
+idp_metadata_url = "https://login.example.edu/idp/metadata"
+require_authn_context = "urn:example:mfa"
+"""
+
+
+def test_the_saml_settings_are_read(tmp_path):
+    cfg = config_mod.parse(_config_text(tmp_path) + SAML_CONFIG)
+    saml = cfg.auth.saml
+    assert (saml.sp_entity_id, saml.idp_entity_id) == (
+        "qms-signer-saml", "https://login.example.edu/idp")
+    assert saml.subject_attribute is None  # the persistent NameID
+    assert saml.require_authn_context == ["urn:example:mfa"]
+    with pytest.raises(config_mod.ConfigError, match="needs idp_entity_id"):
+        config_mod.parse(_config_text(tmp_path) + SAML_CONFIG.replace(
+            'idp_entity_id = "https://login.example.edu/idp"', ""))
+    with pytest.raises(config_mod.ConfigError, match="needs \\[auth.saml\\]"):
+        config_mod.parse(_config_text(tmp_path) + SAML_CONFIG.split(
+            "[auth.saml]")[0])
+
+
 def test_genesis_pins_must_name_the_four_files(tmp_path):
     text = _config_text(tmp_path, **{'".qms/tsa-roots.pem"': '".qms/x"'})
     with pytest.raises(config_mod.ConfigError, match="genesis_blobs"):

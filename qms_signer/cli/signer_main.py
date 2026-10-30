@@ -17,6 +17,7 @@ configuration errors.
 import argparse
 import logging
 import os
+import shutil
 import sys
 
 from ..core.errors import QmsError
@@ -78,8 +79,35 @@ def cmd_check_config(args, cfg):
         except AuthFailure as e:
             print(f"problem: university login (OIDC): {e.reason}")
             ok = False
+    if cfg.auth.saml:
+        ok = _check_saml(cfg) and ok
     print("ok" if ok else "problems found")
     return 0 if ok else 1
+
+
+def _check_saml(cfg):
+    saml_cfg = cfg.auth.saml
+    xmlsec = saml_cfg.xmlsec_binary or shutil.which("xmlsec1")
+    if not xmlsec or not os.path.isfile(xmlsec):
+        print("problem: university login (SAML): the xmlsec1 program is "
+              "not installed")
+        return False
+    try:
+        from ..service.auth.base import AuthFailure
+        from ..service.auth.saml import Provider
+    except ImportError:
+        print("problem: university login (SAML): pysaml2 is not installed "
+              "(the saml extra)")
+        return False
+    try:
+        Provider(saml_cfg, f"{cfg.base_url}/auth/saml/acs").client()
+    except AuthFailure as e:
+        print(f"problem: university login (SAML): {e.reason}")
+        return False
+    print(f"university login (SAML): {saml_cfg.idp_entity_id}, as "
+          f"{saml_cfg.sp_entity_id}; the person is "
+          f"{saml_cfg.subject_attribute or 'the persistent NameID'}")
+    return True
 
 
 def cmd_audit_verify(args, cfg):

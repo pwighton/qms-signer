@@ -10,11 +10,13 @@ The tables:
   (design plan, Steps 3 to 5);
 - `failures`, `locks`, `totp_used`: failed logins, lockouts, and two-factor
   codes already used (Step 4);
-- `auth_flows`: logins in progress at the identity provider, each used
-  once;
+- `auth_flows`: OIDC logins in progress at the identity provider, each
+  used once;
+- `saml_requests`: SAML requests in progress, each used once, holding the
+  Response for the moment between its arrival and the finishing step;
+- `saml_seen`: SAML assertions already accepted, so none is accepted
+  twice;
 - `audit`: the hash-chained audit log (audit.py).
-
-The SAML replay cache (`saml_seen`) arrives with milestone M6.
 """
 
 import json
@@ -78,6 +80,18 @@ CREATE TABLE IF NOT EXISTS auth_flows (
     nonce TEXT NOT NULL,
     code_verifier TEXT NOT NULL,
     created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saml_requests (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    forge_user_id INTEGER NOT NULL,
+    intent_id TEXT,
+    created REAL NOT NULL,
+    response TEXT
+);
+CREATE TABLE IF NOT EXISTS saml_seen (
+    assertion_id TEXT PRIMARY KEY,
+    until REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,

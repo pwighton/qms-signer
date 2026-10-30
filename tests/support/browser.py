@@ -44,6 +44,19 @@ def keycloak_login(client, response, username, password):
                              "credentialId": ""})
 
 
+def post_saml_response(client, response):
+    """Submits the identity provider's page that carries a SAML Response
+    back to the service (a browser does this with the page's script);
+    returns the final reply."""
+    form = BeautifulSoup(response.text, "html.parser").find(
+        "form", attrs={"method": lambda m: m and m.lower() == "post"})
+    assert form is not None and form.find(
+        "input", attrs={"name": "SAMLResponse"}), "no SAML Response form"
+    data = {i["name"]: i.get("value", "") for i in form.find_all("input")
+            if i.get("name")}
+    return client.post(urljoin(str(response.url), form["action"]), data=data)
+
+
 def forgejo_login_via_keycloak(client, forgejo_url, username, password):
     page = client.get(f"{forgejo_url}/user/oauth2/keycloak")
     return keycloak_login(client, page, username, password)

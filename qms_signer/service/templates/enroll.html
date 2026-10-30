@@ -13,12 +13,19 @@ recognise your logins.  It does not change the registry.</p>
   <dt>Account number</dt><dd><code>{{ user.id }}</code></dd>
 </dl>
 
-{% if oidc_on %}
-<h2>University login</h2>
 {% if identity %}
+<h2>University login{% if identity.method == "saml" %} (SAML){% endif %}</h2>
 <dl class="meta">
+  {% if identity.method == "oidc" %}
   <dt>Issuer</dt><dd><code>{{ identity.iss }}</code></dd>
   <dt>Subject</dt><dd><code>{{ identity.sub }}</code></dd>
+  {% else %}
+  <dt>Issuer</dt><dd><code>{{ identity.issuer }}</code></dd>
+  {% if identity.attribute %}
+  <dt>{{ identity.attribute }}</dt><dd><code>{{ identity.value }}</code></dd>
+  {% endif %}
+  <dt>NameID</dt><dd><code>{{ identity.nameid or "" }}</code></dd>
+  {% endif %}
   <dt>Name given by the login</dt><dd>{{ identity.name or "" }}</dd>
   <dt>Email given by the login</dt><dd>{{ identity.email or "" }}</dd>
 </dl>
@@ -29,16 +36,23 @@ official document, the roles, and the training and credentials records:</p>
     email: {{ identity.email or "" }}
     forge: {user_id: {{ user.id }}, username: {{ user.username }}}
     identities:
-      - {method: oidc, iss: "{{ identity.iss }}", sub: "{{ identity.sub }}"}
-    roles: []
+{% if identity.method == "oidc" %}      - {method: oidc, iss: "{{ identity.iss }}", sub: "{{ identity.sub }}"}
+{% elif identity.attribute %}      - {method: saml, issuer: "{{ identity.issuer }}", attribute: {{ identity.attribute }}, value: "{{ identity.value }}"}
+{% else %}      - {method: saml, issuer: "{{ identity.issuer }}", nameid: "{{ identity.nameid }}"}
+{% endif %}    roles: []
     training_ref:
     credentials_ref:
     valid_from: "{{ today }}T00:00:00Z"</pre>
-{% else %}
-<p>Log in to the university login once more, so the service can read the
-identity it reports for you.</p>
-<p><a href="{{ url_for('enroll_oidc') }}">Show my university login
-identity</a></p>
 {% endif %}
+
+{% if oidc_on or saml_on %}
+<p>Log in to the university login once more, so the service can read the
+identity it reports for you:</p>
+<p class="methods">
+  {% if oidc_on %}<a class="button" href="{{ url_for('enroll_oidc') }}">Show
+  my university login identity</a>{% endif %}
+  {% if saml_on %}<a class="button" href="{{ url_for('enroll_saml') }}">Show
+  my university login identity (SAML)</a>{% endif %}
+</p>
 {% endif %}
 {% endblock %}

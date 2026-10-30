@@ -2,9 +2,8 @@
 
 Identifying people through Forgejo, the webhook, the signing page, the
 document view and the health check; then signing: the intent, the
-re-authentication, applying the signatures, and the receipt.  Milestone M4
-provides the "Forgejo password" method; OIDC and SAML arrive with M5 and
-M6.
+re-authentication, applying the signatures, and the receipt, with three
+login methods: university login by OIDC or SAML, and the Forgejo password.
 """
 
 import hashlib
@@ -48,9 +47,8 @@ PAGE_CSP = ("default-src 'none'; img-src 'self'; style-src 'self'; "
             "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
-# Login methods for signing that this version provides, in the order
-# offered.  SAML arrives with milestone M6.
-IMPLEMENTED = ("oidc", "forgejo")
+# Login methods for signing, in the order offered.
+IMPLEMENTED = ("oidc", "saml", "forgejo")
 METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login",
                 "saml": "Login (SAML)"}
 
@@ -67,6 +65,11 @@ def available_methods(cfg, policy, person=None):
                 and dict(i).get("iss") == cfg.auth.oidc.issuer
                 for i in person.identities):
             continue
+        if m == "saml" and person is not None and not any(
+                dict(i).get("method") == "saml"
+                and dict(i).get("issuer") == cfg.auth.saml.idp_entity_id
+                for i in person.identities):
+            continue
         methods.append(m)
     return methods
 
@@ -76,6 +79,8 @@ def create_app(cfg=None, service=None):
         cfg = config_mod.load(os.environ.get(
             "QMS_SIGNER_CONFIG", "/etc/qms-signer/config.toml"))
     service = service or Service(cfg)
+    if "saml" in cfg.auth.enabled:
+        _saml()  # fails now, not at the first login, without the extra
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=cfg.secret_key,
@@ -470,6 +475,26 @@ def _provider():
     return svc.oidc_provider
 
 
+def _saml():
+    """The SAML module, imported only when SAML is used: it needs pysaml2
+    (the `saml` extra)."""
+    from .auth import saml
+    return saml
+
+
+def _saml_on():
+    cfg = _svc().cfg
+    return "saml" in cfg.auth.enabled and cfg.auth.saml is not None
+
+
+def _saml_provider():
+    svc = _svc()
+    if not hasattr(svc, "saml_provider"):
+        svc.saml_provider = _saml().Provider(
+            svc.cfg.auth.saml, f"{svc.cfg.base_url}/auth/saml/acs")
+    return svc.saml_provider
+
+
 def _usable_intent(intent_id, method):
     """The person's own intent, still new, offering this method; otherwise
     the response to send instead."""
@@ -541,6 +566,38 @@ def _auth_succeeded(intent, result):
     return redirect(url_for("intent_apply", intent_id=intent.id))
 
 
+def _check_person(intent, method, subject, login_system, account):
+    """The person who logged in must be the person signing, by the registry
+    the intent named (the one the signature will name)."""
+    rec = intent.record
+    registry = _registry_of(rec)
+    signer = registry.people.get(rec["person"])
+    if signer is None or not auth_subject_matches(signer, method, subject):
+        other = next((p.id for p in registry.people.values()
+                      if auth_subject_matches(p, method, subject)), None)
+        raise auth_base.AuthFailure(
+            "The university login was made by someone else.  Nothing was "
+            "signed, and this incident has been reported.",
+            f"logged in as {other or 'an unknown account'} ({subject})",
+            alert=True, details=[
+                ("Logged in as", _named(registry.people.get(other),
+                                        "an account not in the signer "
+                                        "registry")),
+                ("Login system", login_system),
+                ("Account ID there", account)])
+
+
+def _check_time(intent, when):
+    """The login lies between the intent's creation and now."""
+    skew = _svc().cfg.auth.auth_skew_s
+    if not (intent.created - skew <= when <= time.time() + skew):
+        raise auth_base.AuthFailure(
+            "The university login did not ask you to log in again, so the "
+            "login cannot be used for signing.  Ask IT to check the login "
+            "system.", "the login time is older than the intent",
+            counts=False)
+
+
 def _oidc_result(intent, flow):
     """Steps 4's checks on the provider's reply; returns an AuthResult."""
     svc = _svc()
@@ -556,33 +613,64 @@ def _oidc_result(intent, flow):
     subject = oidc.subject(claims, cfg)
     # The person who logged in must be the person signing, by the registry
     # the intent named (the one the signature will name).
-    rec = intent.record
-    registry = _registry_of(rec)
-    signer = registry.people.get(rec["person"])
-    if signer is None or not auth_subject_matches(signer, "oidc", subject):
-        other = next((p.id for p in registry.people.values()
-                      if auth_subject_matches(p, "oidc", subject)), None)
-        raise auth_base.AuthFailure(
-            "The university login was made by someone else.  Nothing was "
-            "signed, and this incident has been reported.",
-            f"logged in as {other or 'an unknown account'} ({subject})",
-            alert=True, details=[
-                ("Logged in as", _named(registry.people.get(other),
-                                        "an account not in the signer "
-                                        "registry")),
-                ("Login system", cfg.issuer),
-                ("Account ID there", claims["sub"])])
-    skew = svc.cfg.auth.auth_skew_s
-    if not (intent.created - skew <= when <= time.time() + skew):
-        raise auth_base.AuthFailure(
-            "The university login did not ask you to log in again, so the "
-            "login cannot be used for signing.  Ask IT to check the login "
-            "system.", "auth_time is older than the intent", counts=False)
+    _check_person(intent, "oidc", subject, cfg.issuer, claims["sub"])
+    _check_time(intent, when)
     hexdigest = evidence.save(
         svc.cfg.state_dir, "oidc", raw, jwks=jwks, issuer=cfg.issuer,
         intent=intent.id, discovery=cfg.discovery_url)
     return auth_base.AuthResult("oidc", subject, when,
                                 f"sha256:{hexdigest}")
+
+
+def _saml_result(intent, flow):
+    """Step 4's checks on the provider's Response; returns an AuthResult."""
+    svc = _svc()
+    saml = _saml()
+    cfg = svc.cfg.auth.saml
+    provider = _saml_provider()
+    resp = provider.parse(flow["response"], flow["id"])
+    saml.first_use(_conn(), resp)
+    saml.check_strength(resp, cfg)
+    when = saml.authn_instant(resp)
+    subject = saml.subject(resp, cfg)
+    _check_person(intent, "saml", subject, resp.issuer(),
+                  saml.account(resp, cfg))
+    _check_time(intent, when)
+    hexdigest = evidence.save(
+        svc.cfg.state_dir, "saml", saml.raw_xml(flow["response"]),
+        idp_metadata=provider.metadata(), issuer=resp.issuer(),
+        intent=intent.id, request_id=flow["id"],
+        metadata_url=cfg.idp_metadata_url)
+    return auth_base.AuthResult("saml", subject, when,
+                                f"sha256:{hexdigest}")
+
+
+def _saml_enroll_result(flow):
+    """The /enroll page with the person's SAML identity."""
+    saml = _saml()
+    cfg = _svc().cfg.auth.saml
+    try:
+        resp = _saml_provider().parse(flow["response"], flow["id"])
+        saml.first_use(_conn(), resp)
+        value = saml.account(resp, cfg)
+    except auth_base.AuthFailure as e:
+        return _message("Login not accepted", e.message, url_for("enroll"),
+                        401)
+    def first(*names):
+        for name in names:
+            if resp.ava.get(name):
+                return resp.ava[name][0]
+        return None
+    identity = {"method": "saml", "issuer": resp.issuer(),
+                "nameid": resp.name_id.text if resp.name_id else None,
+                "name": first("displayName", "cn"),
+                "email": first("email", "mail")}
+    if cfg.subject_attribute:
+        identity.update(attribute=cfg.subject_attribute, value=value)
+    return render_template("enroll.html", oidc_on=_oidc_on(), saml_on=True,
+                           identity=identity,
+                           today=datetime.now(timezone.utc).strftime(
+                               "%Y-%m-%d"))
 
 
 def _enroll_result(flow):
@@ -602,11 +690,13 @@ def _enroll_result(flow):
     except auth_base.AuthFailure as e:
         return _message("Login not accepted", e.message, url_for("enroll"),
                         401)
-    return render_template("enroll.html", oidc_on=True, identity={
-        "iss": cfg.issuer, "sub": claims["sub"],
-        "name": claims.get("name"), "email": claims.get("email"),
-        "username": claims.get("preferred_username")},
-        today=datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    identity = {"method": "oidc", "iss": cfg.issuer, "sub": claims["sub"],
+                "name": claims.get("name"), "email": claims.get("email"),
+                "username": claims.get("preferred_username")}
+    return render_template("enroll.html", oidc_on=True, saml_on=_saml_on(),
+                           identity=identity,
+                           today=datetime.now(timezone.utc).strftime(
+                               "%Y-%m-%d"))
 
 
 def _signing_routes(app):
@@ -750,13 +840,79 @@ def _signing_routes(app):
                 401)
         return _auth_succeeded(intent, result)
 
+    @app.get("/intent/<intent_id>/saml")
+    @login_required
+    def intent_saml(intent_id):
+        intent = _usable_intent(intent_id, "saml")
+        if not hasattr(intent, "record"):
+            return intent
+        try:
+            url = _saml().start(_conn(), _saml_provider(), purpose="sign",
+                                forge_user_id=session["user"]["id"],
+                                intent_id=intent.id)
+        except auth_base.AuthFailure as e:
+            log.error("SAML: %s", e.reason)
+            return _message("Login unavailable", e.message,
+                            _pull_link(intent.record), 503)
+        return redirect(url)
+
+    # The provider's page posts the Response here, cross-site, so without
+    # the session cookie: it is only held, and the browser sent on to a
+    # page that has the session.
+    @app.post("/auth/saml/acs")
+    @app.extensions["csrf"].exempt
+    def saml_acs():
+        saml = _saml()
+        response = request.form.get("SAMLResponse", "")
+        request_id = saml.in_response_to(response)
+        if not saml.hold(_conn(), request_id, response):
+            return _message("Login expired", "This login is not one in "
+                            "progress, or it took too long.  Start again "
+                            "from the signing page.", status=400)
+        return redirect(url_for("saml_finish", request_id=request_id), 303)
+
+    @app.get("/auth/saml/finish/<request_id>")
+    @login_required
+    def saml_finish(request_id):
+        flow = _saml().take(_conn(), request_id)
+        if flow is None or flow["forge_user_id"] != session["user"]["id"]:
+            return _message("Login expired", "This login is not the one in "
+                            "progress, or it took too long.  Start again.",
+                            status=400)
+        if flow["purpose"] == "enroll":
+            return _saml_enroll_result(flow)
+        intent = _usable_intent(flow["intent_id"], "saml")
+        if not hasattr(intent, "record"):
+            return intent
+        try:
+            result = _saml_result(intent, flow)
+        except auth_base.AuthFailure as e:
+            return _auth_failed(intent, "saml", e) or _message(
+                "Login not accepted", e.message, _pull_link(intent.record),
+                401)
+        return _auth_succeeded(intent, result)
+
     # --- enrolment: identity values for the registry ------------------------
 
     @app.get("/enroll")
     @login_required
     def enroll():
         return render_template("enroll.html", oidc_on=_oidc_on(),
-                               identity=None)
+                               saml_on=_saml_on(), identity=None)
+
+    @app.get("/enroll/saml")
+    @login_required
+    def enroll_saml():
+        if not _saml_on():
+            abort(404)
+        try:
+            url = _saml().start(_conn(), _saml_provider(), purpose="enroll",
+                                forge_user_id=session["user"]["id"])
+        except auth_base.AuthFailure as e:
+            log.error("SAML: %s", e.reason)
+            return _message("Login unavailable", e.message,
+                            url_for("enroll"), 503)
+        return redirect(url)
 
     @app.get("/enroll/oidc")
     @login_required

@@ -1,10 +1,10 @@
-"""The D2 checkpoint: the walkthrough's Scenarios 1 and 2, end to end in the
-running demo, with the university login (Keycloak, OIDC).
+"""The walkthrough's Scenarios 1 and 2, end to end in the running demo,
+with the university login (Keycloak).
 
-Scenario 1: Alice, Bob and Carol sign the first release (51 rows), the bot
-fills the tables, Carol merges, and main checks out.  Scenario 2: Alice
-revises SOP-002, Dave approves in Bob's place, and the table then names
-Dave.  (The walkthrough has Bob choose SAML; that arrives with M6.)
+Scenario 1: Alice, Bob and Carol sign the first release (51 rows), Alice
+and Carol by OIDC and Bob by SAML; the bot fills the tables, Carol merges,
+and main checks out.  Scenario 2: Alice revises SOP-002, Dave approves in
+Bob's place, and the table then names Dave.
 
 These tests change the demo: run them on a fresh one, after the D1 and M3
 checks (pytest runs the files in name order):
@@ -26,15 +26,16 @@ from qms_signer.cli.verify_main import main as qms_verify
 
 from tests.support.browser import (browser, forgejo_authorize_if_asked,
                                    forgejo_login_via_keycloak,
-                                   keycloak_login)
-from tests.support.demo_env import (FORGEJO, MAILPIT, REPO, SIGNER,
-                                    needs_demo, pins_path)
+                                   keycloak_login, post_saml_response)
+from tests.support.demo_env import (FORGEJO, KEYCLOAK_ISSUER, MAILPIT, REPO,
+                                    SIGNER, needs_demo, pins_path)
 from tests.support.forgejo_local import Admin
 
 pytestmark = needs_demo
 
 SOP_002 = "SOP-002--Document_and_Records_Controls_Procedure.md"
-KEYCLOAK_IDS = {"alice": "0a11ce00-0000-4000-8000-000000000001"}
+KEYCLOAK_IDS = {"alice": "0a11ce00-0000-4000-8000-000000000001",
+                "bob": "0b0b0000-0000-4000-8000-000000000002"}
 
 
 @pytest.fixture(scope="module")
@@ -70,9 +71,9 @@ def status(admin, number):
     return None
 
 
-def sign(name, number, role):
+def sign(name, number, role, method="oidc"):
     """A person ticks every row of `role` they can sign and signs, logging
-    in to Keycloak again.  Returns the receipt page."""
+    in to Keycloak again by `method`.  Returns the receipt page."""
     client = browser()
     forgejo_login_via_keycloak(client, FORGEJO, name, f"{name}-demo")
     page_url = f"{SIGNER}/r/{REPO}/pulls/{number}"
@@ -86,11 +87,13 @@ def sign(name, number, role):
     r = client.post(f"{page_url}/intent", data={
         "csrf_token": csrf, "head": head, "row": rows})
     assert "You are about to sign" in r.text, r.text[:500]
-    link = re.search(r'href="(/intent/[0-9a-f]{64}/oidc)"', r.text)[1]
+    link = re.search(rf'href="(/intent/[0-9a-f]{{64}}/{method})"', r.text)[1]
     r = client.get(f"{SIGNER}{link}")
     # The forced login: Keycloak asks again although the session is open.
     assert "kc-form-login" in r.text, f"no forced login: {r.url}"
     r = keycloak_login(client, r, name, f"{name}-demo")
+    if method == "saml":
+        r = post_saml_response(client, r)
     assert str(r.url).endswith("/receipt"), r.text[:800]
     return r, len(rows)
 
@@ -132,7 +135,7 @@ def test_scenario_1_first_release(admin, tmp_path, capsys):
     assert any("alice@demo.localhost" in [t["Address"] for t in m["To"]]
                for m in mail["messages"])
 
-    assert sign("bob", 1, "Approver")[1] == 17
+    assert sign("bob", 1, "Approver", method="saml")[1] == 17
     assert sign("carol", 1, "QA Representative")[1] == 17
 
     # The bot fills every table in one commit; the status turns green.
@@ -155,6 +158,18 @@ def test_scenario_1_first_release(admin, tmp_path, capsys):
     assert re.search(r"\| Approver \| Bob Jones \| Signed electronically "
                      r"\(Approval\), \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC \|",
                      text)
+    # Bob's signatures state his SAML login.
+    bobs = subprocess.run(
+        ["git", "-C", str(clone), "for-each-ref", "--format=%(refname)",
+         "refs/tags/sig/SOP-002/"], capture_output=True, check=True,
+        text=True).stdout.split()
+    bobs = [t for t in bobs if t.endswith("/approver/p-bob")]
+    record = subprocess.run(["git", "-C", str(clone), "cat-file", "tag",
+                             bobs[0]], capture_output=True, check=True,
+                            text=True).stdout
+    assert "\nAuth-Method: saml\n" in record
+    assert ("\nAuth-Subject: issuer=" + KEYCLOAK_ISSUER + "; attribute="
+            "kc_user_id; value=" + KEYCLOAK_IDS["bob"] + "\n") in record
     tags = subprocess.run(["git", "-C", str(clone), "ls-remote", "--tags",
                            "origin"], capture_output=True, check=True,
                           text=True).stdout.splitlines()

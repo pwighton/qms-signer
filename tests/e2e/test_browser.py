@@ -164,6 +164,27 @@ def test_signing_in_a_browser(people, browser_pull):
     assert alice.errors == []
 
 
+def test_signing_with_saml_in_a_browser(people, browser_pull):
+    """Keycloak's page posts the SAML Response back cross-site, without
+    the session cookie; the browser must still reach the receipt."""
+    bob = people("bob")
+    bob.open_signing_page(browser_pull)
+    page = bob.page
+    page.locator('input[name="row"][value="SOP-090|Approver"]').check()
+    page.get_by_role("button", name="Sign the ticked rows").first.click()
+    page.wait_for_url(re.compile(rf"{re.escape(SIGNER)}/intent/[0-9a-f]+$"))
+    page.get_by_role("link", name="Login (SAML)", exact=True).click()
+    sync_api.expect(page.locator("#kc-form-login")).to_be_visible()
+    page.fill("#password", "bob-demo")
+    page.click("#kc-login")
+
+    page.wait_for_url(re.compile(r".*/intent/[0-9a-f]+/receipt$"))
+    sync_api.expect(page.locator("h1")).to_have_text("Signed")
+    sync_api.expect(page.locator("table.rows")).to_contain_text(
+        "SOP-090 Browser Check, revision 1")
+    assert bob.errors == []
+
+
 def test_logging_out_in_a_browser(people):
     carol = people("carol")
     carol.open_signing_page(1)

@@ -13,8 +13,7 @@ dependencies = ["PyYAML==6.0.3"]
 
 [project.optional-dependencies]
 # The web app and worker.  Install with `--uploaded-prior-to` two weeks
-# back, so their own dependencies are no newer either.  [saml] arrives with
-# milestone M6.
+# back, so their own dependencies are no newer either.
 service = [
     "Flask==3.1.3",
     "Flask-WTF==1.3.0",
@@ -24,6 +23,8 @@ service = [
     "gunicorn==26.2.0",
     "markdown-it-py==4.2.0",
 ]
+# University login by SAML; also needs the xmlsec1 program.
+saml = ["pysaml2==7.5.5"]
 dev = ["pytest==9.1.1"]
 # The end-to-end tests in a real browser (tests/e2e/test_browser.py); then
 # `playwright install chromium` once.

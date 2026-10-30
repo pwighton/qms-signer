@@ -1,8 +1,8 @@
 # What the login system must do
 
 qms-signer makes each signer log in again at the moment of signing.  With
-the university login (OIDC now, SAML from milestone M6), that login happens
-at the institution's identity provider, which qms-signer does not control.
+the university login (OIDC or SAML), that login happens at the
+institution's identity provider, which qms-signer does not control.
 Several Part 11 requirements therefore rest on the login system, not on
 qms-signer.  This document lists them, says why each is needed, and how it
 is checked:
@@ -23,9 +23,9 @@ Quotations are from 21 CFR Part 11 as published in the eCFR on
 
 ### L1. A forced login asks for the password
 
-When qms-signer asks for a fresh login (`prompt=login` and `max_age=0`),
-the login page asks for the password even if the person already has a
-session.
+When qms-signer asks for a fresh login (OIDC `prompt=login` and
+`max_age=0`; SAML `ForceAuthn`), the login page asks for the password even
+if the person already has a session.
 
 Why: "each signing shall be executed using all of the electronic signature
 components" when signings are not "performed during a single, continuous
@@ -34,8 +34,9 @@ every signing that way.
 
 Checked: **V**, from a signer's usual computer, once with an open session
 and once without.  qms-signer cannot see whether a password was typed; the
-ID token's `auth_time` (L3) is the only signal, and a provider could report
-it without asking.
+login time in the reply (L3) is the only signal, and a provider could
+report it without asking.  Keycloak's SAML does (see *Per product*), so
+there the validation test is the only evidence.
 
 ### L2. Nothing completes a forced login silently
 
@@ -48,50 +49,63 @@ Why: as L1.
 Checked: **V** from the institution's managed computers, and **A**: central
 IT gives notice before enabling such features.
 
-### L3. The ID token says when the person logged in
+### L3. The reply says when the person logged in
 
-ID tokens carry `auth_time`, the time the person actually authenticated.
-After a forced login it is the time of that login.
+OIDC ID tokens carry `auth_time`, and SAML assertions `AuthnInstant`: the
+time the person actually authenticated.  After a forced login it is the
+time of that login.
 
-Why: qms-signer accepts a login only if `auth_time` lies between the
-moment the person clicked Sign (less 60 seconds) and now (plus 60
-seconds), and applies the signatures within 2 minutes of it.
+Why: qms-signer accepts a login only if that time lies between the moment
+the person clicked Sign (less 60 seconds) and now (plus 60 seconds), and
+applies the signatures within 2 minutes of it.
 
-Checked: **S**: qms-signer refuses a token without `auth_time`, or with one
-from before the signing began, and says so.  **V**: the validation test
-confirms the value changes with each forced login.
+Checked: **S**: qms-signer refuses a reply without the login time, or with
+one from before the signing began, and says so.  **V**: the validation test
+confirms the value changes with each forced login, and stays the same after
+a login that showed no form.  Where a provider reports the time of its
+reply instead, the check passes whatever happened, and only L1's
+validation shows that the password was asked for.
 
 ### L4. The reply is bound to this signing
 
-The provider returns the request's `nonce` in the ID token.  qms-signer
-uses the signing's intent ID as the nonce, so the provider's signed reply
-names this signing and no other.
+OIDC: the provider returns the request's `nonce` in the ID token, and
+qms-signer uses the signing's intent ID as the nonce.  SAML: the request's
+ID carries the intent ID, and the provider's Response names it
+(`InResponseTo`).  Either way the provider's signed reply names this
+signing and no other.
 
-Checked: **S** (a token with another nonce is refused).
+Checked: **S** (a token with another nonce, or a Response to another
+request or to none, is refused; each SAML assertion is accepted once).
 
-### L5. ID tokens are signed, and the keys are published
+### L5. Replies are signed, and the keys are published
 
-ID tokens are signed with an asymmetric algorithm (RS256, PS256, ES256 or
-similar), and the signing keys are published at the `jwks_uri` of the
-discovery document.  Old keys stay published for a while after rotation.
+OIDC: ID tokens are signed with an asymmetric algorithm (RS256, PS256,
+ES256 or similar), and the signing keys are published at the `jwks_uri` of
+the discovery document.  Old keys stay published for a while after
+rotation.  SAML: assertions are signed, and the signing certificate is in
+the provider's metadata.
 
-Why: the signed token is the evidence that the person logged in for the
-signing.  qms-signer keeps it with the keys as fetched at that moment, so it
-can still be checked after the provider rotates its keys.
+Why: the signed reply is the evidence that the person logged in for the
+signing.  qms-signer keeps it with the keys or metadata as fetched at that
+moment, so it can still be checked after the provider changes them.
 
-Checked: **S** (`none` and symmetric algorithms are refused) and **C**.
+Checked: **S** (OIDC: `none` and symmetric algorithms are refused; SAML:
+an unsigned assertion, or one signed with a key not in the metadata, is
+refused) and **C**.
 
 ### L6. Each person's identifier is unique and never reassigned
 
-The subject identifier (`sub`) names one person, and is never given to
-anyone else, even after they leave.
+The identifier qms-signer recognises a person by (OIDC `sub`; SAML a
+persistent NameID or a stable attribute) names one person, and is never
+given to anyone else, even after they leave.
 
 Why: "Each electronic signature shall be unique to one individual and shall
 not be reused by, or reassigned to, anyone else" (11.100(a)).  The signer
-registry maps each `sub` to one person.
+registry maps each identifier to one person.
 
 Checked: **A**.  Prefer an opaque identifier (Keycloak's user ID, Entra
 ID's `oid` or `sub`) to a username or email address, which can be reused.
+With SAML, a transient NameID is refused.
 
 ### L7. People's identity was verified when their account was issued
 
@@ -151,19 +165,24 @@ reports, and how fast they act).
 
 ### L12. qms-signer is registered as a client
 
-A confidential client for qms-signer, with exactly its callback address
-(`https://<signer>/auth/oidc/callback`) as the redirect URI, the `openid`
-scope, and PKCE with S256.  It is a client of its own, used only for
-signing, so its settings can differ from everyday login.
+OIDC: a confidential client for qms-signer, with exactly its callback
+address (`https://<signer>/auth/oidc/callback`) as the redirect URI, the
+`openid` scope, and PKCE with S256.  SAML: a service provider with
+qms-signer's entity ID, its assertion consumer service
+(`https://<signer>/auth/saml/acs`, HTTP-POST) as the only one, signed
+assertions, and the persistent NameID or the agreed attribute released.
+Either way it is a client of its own, used only for signing, so its
+settings can differ from everyday login.
 
 Checked: **C**.  `qms-signer check-config` reads the discovery document and
-keys.
+keys, or the SAML metadata.
 
 ### L13. Two-factor login, if the institution requires it for signing
 
-If signing must use a second factor, the login system reports it in the ID
-token (`amr` or `acr`), and qms-signer is configured to require it
-(`[auth.oidc] require_amr_any` or `require_acr`).
+If signing must use a second factor, the login system reports it (OIDC
+`amr` or `acr`; SAML the `AuthnContextClassRef`), and qms-signer is
+configured to require it (`[auth.oidc] require_amr_any` or `require_acr`;
+`[auth.saml] require_authn_context`).
 
 Checked: **C** and **V**; **S** once configured.
 
@@ -172,7 +191,7 @@ Checked: **C** and **V**; **S** once configured.
 The login system's clock is within 60 seconds of qms-signer's (both on
 NTP).
 
-Why: L3's check compares `auth_time` with qms-signer's clock.
+Why: L3's check compares the login time with qms-signer's clock.
 
 Checked: **A** and **C**.
 
@@ -191,8 +210,17 @@ Checked: **A**.
   session, only that session's person can complete it: another person's
   password counts as a failure for the session's user (Phase 0, F8).
 - L3: OIDC ID tokens carry `auth_time`, fresh after a forced login and
-  unchanged after a silent one.  (Keycloak's SAML `AuthnInstant` is
-  different; see M6 and F5.)
+  unchanged after a silent one.  SAML is different: Keycloak 26.8 sets
+  `AuthnInstant` to the time of its reply, even after a silent single
+  sign-on (Phase 0, F5).  So with Keycloak's SAML the login-time check
+  passes whether or not a form was shown, and the stored Response cannot
+  show an auditor that a password was typed.  What forces the login is
+  Keycloak honouring `ForceAuthn`, which it does (Phase 0, and the
+  end-to-end tests).  Where a provider offers both, prefer OIDC.
+- L6 with SAML: Keycloak creates a persistent NameID only at a person's
+  first SAML login, too late to enrol people in advance (F3).  The demo
+  instead sends the user ID as the attribute `kc_user_id`, with a
+  "User Property" mapper on the SAML client, and the registry names that.
 - L11: brute-force detection must be switched on in the realm, and the
   `email` event listener tells the person about login errors.  Reports to
   IT security need Keycloak's event store or a SIEM feed.
@@ -202,7 +230,8 @@ Checked: **A**.
 
 - L3: Microsoft's ID-token reference does not list `auth_time`.  Without
   it qms-signer refuses every OIDC login, so an institution on Entra ID
-  would use SAML (milestone M6).  The validation test settles which works.
+  would use SAML.  The validation test settles which works, and whether
+  `AuthnInstant` is the time of the login.
 
 ### The Forgejo password method
 
@@ -217,5 +246,6 @@ reset a password and sign, so the policy may forbid this method.
 For each signature, the record states the login method, the person's
 identifier at the login system (`Auth-Subject`), the login time
 (`Auth-Time`), and the SHA-256 of the provider's signed reply
-(`Auth-Evidence`).  The reply itself, with the provider's keys at that
-moment, is kept in qms-signer's evidence store, named by that SHA-256.
+(`Auth-Evidence`).  The reply itself (the OIDC ID token, or the SAML
+Response), with the provider's keys or metadata at that moment, is kept in
+qms-signer's evidence store, named by that SHA-256.

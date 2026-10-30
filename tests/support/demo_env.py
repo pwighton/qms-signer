@@ -20,10 +20,12 @@ needs_demo = [pytest.mark.demo,
 
 _NATIVE = {"QMS_FORGEJO_URL": "http://localhost:3000",
            "QMS_SIGNER_URL": "http://localhost:8000",
-           "QMS_MAILPIT_URL": "http://localhost:8025"}
+           "QMS_MAILPIT_URL": "http://localhost:8025",
+           "QMS_KEYCLOAK_URL": "http://localhost:8080"}
 _COMPOSE = {"QMS_FORGEJO_URL": "http://forgejo.localhost:3000",
             "QMS_SIGNER_URL": "http://signer.localhost:8000",
-            "QMS_MAILPIT_URL": "http://mail.localhost:8025"}
+            "QMS_MAILPIT_URL": "http://mail.localhost:8025",
+            "QMS_KEYCLOAK_URL": "http://keycloak.localhost:8080"}
 
 
 def url(name):
@@ -35,6 +37,7 @@ def url(name):
 FORGEJO = url("QMS_FORGEJO_URL")
 SIGNER = url("QMS_SIGNER_URL")
 MAILPIT = url("QMS_MAILPIT_URL")
+KEYCLOAK_ISSUER = f"{url('QMS_KEYCLOAK_URL')}/realms/demo"
 
 
 def pins_path():

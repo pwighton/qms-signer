@@ -67,8 +67,11 @@ def _person(pid, name, uid, user, n, roles):
     return {
         "id": pid, "legal_name": name, "email": f"{user}@demo.localhost",
         "forge": {"user_id": uid, "username": user},
-        "identities": [{"method": "oidc", "iss": ISS,
-                        "sub": f"00000000-0000-4000-8000-{n:012d}"}],
+        "identities": [
+            {"method": "oidc", "iss": ISS,
+             "sub": f"00000000-0000-4000-8000-{n:012d}"},
+            {"method": "saml", "issuer": ISS, "attribute": "kc_user_id",
+             "value": f"00000000-0000-4000-8000-{n:012d}"}],
         "roles": [{"role": r, "kinds": k} for r, k in roles],
         "training_ref": f"TR-{user}", "credentials_ref": f"CV-{user}",
         "valid_from": "2026-01-01T00:00:00Z",

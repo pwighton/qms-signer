@@ -2,8 +2,7 @@
 config), read with tomllib.
 
 Secrets are kept in separate files, named here, so the configuration itself
-can be shown and reviewed.  The SAML settings (`[auth.saml]`) are kept as
-read, for milestone M6 to check.
+can be shown and reviewed.
 """
 
 import tomllib
@@ -62,6 +61,23 @@ class Oidc:
 
 
 @dataclass
+class Saml:
+    """The institution's SAML identity provider (design plan,
+    *Re-authentication methods*).  Its metadata, fetched from
+    `idp_metadata_url`, must state `idp_entity_id`.  The person is the
+    persistent NameID, or the attribute `subject_attribute` when set (an
+    attribute can be known before a person's first login).
+    `require_authn_context` demands one of these AuthnContextClassRefs,
+    when the institution requires two-factor for signing."""
+    sp_entity_id: str
+    idp_entity_id: str
+    idp_metadata_url: str
+    subject_attribute: str | None = None
+    require_authn_context: list[str] = field(default_factory=list)
+    xmlsec_binary: str | None = None  # None: found on PATH
+
+
+@dataclass
 class Auth:
     """Re-authentication settings (design plan, *Re-authentication
     methods*)."""
@@ -75,6 +91,7 @@ class Auth:
     max_items_per_reauth: int | None = None  # None: all rows of one PR
     forgejo_source_ids: list[int] = field(default_factory=lambda: [0])
     oidc: Oidc | None = None
+    saml: Saml | None = None
 
 
 @dataclass
@@ -202,8 +219,23 @@ def _auth(doc):
             client_secret=_secret(o, "client_secret_file", "auth.oidc"),
             require_amr_any=list(o.get("require_amr_any", [])),
             require_acr=[acr] if isinstance(acr, str) else list(acr))
+    saml = None
+    if "saml" in enabled:
+        o = table.get("saml")
+        if not isinstance(o, dict):
+            raise ConfigError("[auth] enables saml, so it needs [auth.saml]")
+        contexts = o.get("require_authn_context", [])
+        saml = Saml(
+            sp_entity_id=_str(o, "sp_entity_id", "auth.saml"),
+            idp_entity_id=_str(o, "idp_entity_id", "auth.saml"),
+            idp_metadata_url=_str(o, "idp_metadata_url", "auth.saml"),
+            subject_attribute=o.get("subject_attribute") or None,
+            require_authn_context=([contexts] if isinstance(contexts, str)
+                                   else list(contexts)),
+            xmlsec_binary=o.get("xmlsec_binary") or None)
     return Auth(
         oidc=oidc,
+        saml=saml,
         enabled=enabled,
         intent_ttl_s=_int(table, "intent_ttl_s", "auth", 600),
         max_auth_age_s=_int(table, "max_auth_age_s", "auth", 120),

@@ -1,13 +1,13 @@
 # The qms-signer demo
 
-Status: milestone M5 (the D2 checkpoint).  People sign with the university
-login: on the signing page they tick the rows and click "Sign the ticked
-rows", and Keycloak asks for their password again even though they are
-logged in.  The walkthrough, `DEMO.md`, comes in D3; until then
-`tests/e2e/test_demo_scenarios.py` follows its Scenarios 1 and 2 (with
-OIDC for Bob too: SAML arrives with M6).  The "Forgejo password" method is
-tested with local Forgejo accounts (`tests/e2e/test_m4_password.py`,
-native mode only).
+Status: milestone M6.  People sign with the university login: on the
+signing page they tick the rows and click "Sign the ticked rows", then
+"Login" (OIDC) or "Login (SAML)", and Keycloak asks for their password
+again even though they are logged in.  The walkthrough, `DEMO.md`, comes in
+D3; until then `tests/e2e/test_demo_scenarios.py` follows its Scenarios 1
+and 2, with Bob signing by SAML.  The "Forgejo password" method is tested
+with local Forgejo accounts (`tests/e2e/test_m4_password.py`, native mode
+only).
 
 What you get: a Forgejo with the obs-qms repository, whose `main` holds
 only the `.qms/` files (the genesis commit), and pull request #1, "First
@@ -63,7 +63,7 @@ QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
     .venv/bin/python -m pytest -q tests/e2e -m demo
 ```
 
-Three of them click through in Chromium; for those, install the browser
+Four of them click through in Chromium; for those, install the browser
 extra and Chromium once (`README.md`, Tests), or they are skipped.
 
 ## Without Docker (native mode)

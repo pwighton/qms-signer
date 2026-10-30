@@ -4,10 +4,11 @@ to sign, made when they click Sign and before they log in again.
 The record names the person, the pull request, the commits, the versions of
 the signer registry and policy in force, and each document and role ticked.
 Its ID is the SHA-256 of the record (with a random salt), so the ID is the
-fingerprint the design describes; with OIDC and SAML (milestones M5, M6) it
-is built into the login request.  An intent expires after 10 minutes and is
-used at most once: its state moves new -> authenticated -> applying ->
-applied (or failed), and each step happens only from the one before.
+fingerprint the design describes; with OIDC and SAML it is built into the
+login request (as the nonce, or in the request's ID).  An intent expires
+after 10 minutes and is used at most once: its state moves new ->
+authenticated -> applying -> applied (or failed), and each step happens
+only from the one before.
 """
 
 import hashlib

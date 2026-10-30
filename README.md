@@ -5,11 +5,11 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1 to M5 and D1: the verifier, the checks of `main`,
+Status: milestones M1 to M6 and D1: the verifier, the checks of `main`,
 the demo infrastructure (`demo/README.md`), and the signing service with
-the university login by OIDC and the "Forgejo password" method.  SAML
-arrives with M6.  What the institution's login system must do, and how
-each requirement is checked: `docs/login-system-requirements.md`.
+the university login by OIDC or SAML and the "Forgejo password" method.
+What the institution's login system must do, and how each requirement is
+checked: `docs/login-system-requirements.md`.
 
 ## Setup
 
@@ -19,12 +19,16 @@ System Python 3.12 has no `ensurepip` in the development sandbox, so:
 python3.12 -m venv --without-pip .venv
 .venv/bin/python -I get-pip.py
 .venv/bin/pip install --uploaded-prior-to 2026-10-15T00:00:00Z \
-    -e '.[service,dev]'
+    -e '.[service,saml,dev]'
 ```
 
 `--uploaded-prior-to` keeps indirect dependencies, like the direct ones in
 `pyproject.toml`, to releases at least two weeks old.  The verifier alone
-needs only `-e '.[dev]'`.
+needs only `-e '.[dev]'`.  SAML (the `saml` extra, pysaml2) also needs the
+`xmlsec1` program; without it, the SAML tests are skipped.  The
+development sandbox has none on `PATH` and uses conda-forge's build in
+`~/.local/opt/xmlsec1-env/` (`docs/phase0.md`); `QMS_XMLSEC1` names
+another.
 
 The verifier also needs `git`, `ssh-keygen` and `openssl` on `PATH`
 (tested with git 2.43, OpenSSH 9.6 and OpenSSL 3.0); `QMS_GIT`,
@@ -83,6 +87,9 @@ by the policy:
 - `oidc`: a forced login at the institution's OpenID Connect provider
   (`[auth.oidc]`), whose signed ID token, bound to the signing by its nonce,
   is kept in the evidence store with the provider's keys;
+- `saml`: a forced login (`ForceAuthn`) at the institution's SAML identity
+  provider (`[auth.saml]`), whose signed Response, bound to the signing by
+  the request it answers, is kept with the provider's metadata;
 - `forgejo`: the Forgejo username, password and authenticator code.
 
 The service then creates the signed, timestamped tags, pushes them
@@ -107,7 +114,7 @@ the browser extra and Chromium once:
 
 ```
 .venv/bin/pip install --uploaded-prior-to 2026-10-15T00:00:00Z \
-    -e '.[service,dev,browser]'
+    -e '.[service,saml,dev,browser]'
 .venv/bin/playwright install chromium
 ```
 
