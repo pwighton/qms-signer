@@ -759,6 +759,25 @@ def _signing_routes(app):
         back = _pull_link(rec)
         try:
             done = apply_mod.apply(svc, conn, intent)
+        except apply_mod.PushUnconfirmed as e:
+            intents.finish(conn, intent_id, False, {"error": str(e)})
+            log.error("intent %s: outcome not known: %s", intent_id[:12], e)
+            try:
+                svc.notifier.send(
+                    svc.cfg.notify.qa, "qms-signer: a signing's outcome is "
+                    "not known",
+                    f"{session['user']['username']} signed on "
+                    f"{svc.cfg.forgejo_url}/{rec['repo']}/pulls/"
+                    f"{rec['pull']} (intent {intent_id}), but the push to "
+                    "Forgejo failed and Forgejo could not be asked whether "
+                    "these tags arrived:\n\n"
+                    + "\n".join(f"- {t}" for t in e.tags)
+                    + "\n\nIf they are in Forgejo, the signatures stand but "
+                    "no receipt was sent.  If not, nothing was signed.")
+            except OSError as mail_error:
+                log.error("alert for intent %s not sent: %s", intent_id[:12],
+                          mail_error)
+            return _message("Not known yet", f"{e}.", back, 503)
         except (apply_mod.ApplyError, ForgejoError, ToolError) as e:
             intents.finish(conn, intent_id, False, {"error": str(e)})
             log.warning("intent %s: nothing signed: %s", intent_id[:12], e)

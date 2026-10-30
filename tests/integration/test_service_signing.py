@@ -12,6 +12,7 @@ import time
 import pytest
 
 from qms_signer.core.docparse import parse_document
+from qms_signer.core.errors import ToolError
 from qms_signer.service import audit, db, intents
 from qms_signer.service.app import create_app
 from qms_signer.service.auth import base as auth_base
@@ -401,6 +402,57 @@ def test_a_refused_push_leaves_nothing_behind(site):
     assert "Forgejo did not accept the signatures" in _text(r)
     assert h.svc.mirrors[FULL].local_tags() == {}
     assert "push.fail" in [e["event"] for e in audit.entries(h.svc.connect())]
+
+
+def _break_push(h, monkeypatch, *, lands, can_ask=True):
+    """Makes the service's push report an error.  `lands`: Forgejo took the
+    push first and only its reply was lost.  `can_ask`: Forgejo can still
+    be asked which tags it has, after the push."""
+    repo = h.svc.mirrors[FULL].repo
+    real = repo.run
+    pushed = []
+
+    def run(*args, **kw):
+        if args[0] == "push":
+            pushed.append(True)
+            if lands:
+                real(*args, **kw)
+            raise ToolError("git push: the remote end hung up unexpectedly")
+        if args[0] == "ls-remote" and pushed and not can_ask:
+            raise ToolError("git ls-remote: could not connect")
+        return real(*args, **kw)
+    monkeypatch.setattr(repo, "run", run)
+
+
+def test_a_lost_reply_to_a_push_that_landed_still_signs(site, monkeypatch):
+    h = site
+    _break_push(h, monkeypatch, lands=True)
+    client, intent_id, r = sign(h, "bob", ["SOP-002|Approver"])
+    assert r.status_code == 302 and r.headers["Location"].endswith("/receipt")
+    assert len(h.remote_git("tag", "-l", "sig/*", "ts/*").split()) == 2
+    assert len(h.svc.mirrors[FULL].local_tags()) == 2
+    events = [e["event"] for e in audit.entries(h.svc.connect())]
+    assert events == ["intent", "reauth.ok", "signature.created"]
+    assert h.sent[-1][1] == "qms-signer: receipt for 1 signature"
+
+
+def test_a_push_whose_outcome_cannot_be_checked_alerts_qa(site, monkeypatch):
+    h = site
+    _break_push(h, monkeypatch, lands=False, can_ask=False)
+    client, intent_id, r = sign(h, "bob", ["SOP-002|Approver"])
+    assert r.status_code == 503
+    assert "Not known yet" in _text(r)
+    assert "Forgejo could not be asked whether your signatures arrived" \
+        in _text(r)
+    assert h.svc.mirrors[FULL].local_tags() == {}
+    to, subject, body = h.sent[-1]
+    assert to == ["carol@demo.localhost"]
+    assert subject == "qms-signer: a signing's outcome is not known"
+    assert "/approver/p-bob" in body
+    entry = list(audit.entries(h.svc.connect()))[-1]
+    assert entry["event"] == "push.unconfirmed"
+    assert len(entry["data"]["tags"]) == 2
+    assert intents.load(h.svc.connect(), intent_id).state == "failed"
 
 
 def test_a_service_key_not_in_allowed_signers_signs_nothing(site, rogue_key):

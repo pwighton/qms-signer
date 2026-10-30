@@ -21,8 +21,9 @@ GENESIS = "0" * 64
 EVENTS = {
     "identify", "intent", "reauth.ok", "reauth.fail", "lockout", "unlock",
     "signature.created", "signature.unverified", "table.filled",
-    "push.fail", "anomaly.tag_missing", "anomaly.tag_changed",
-    "anomaly.unsigned_on_main", "anomaly.table_mismatch", "anchor",
+    "push.fail", "push.unconfirmed", "anomaly.tag_missing",
+    "anomaly.tag_changed", "anomaly.unsigned_on_main",
+    "anomaly.table_mismatch", "anchor",
 }
 
 

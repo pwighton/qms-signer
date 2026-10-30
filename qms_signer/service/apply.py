@@ -13,8 +13,9 @@ key, store it as a tag object on the canonical form, have the TSA timestamp
 the tag, and store the token in a second tag object.  All the tags are
 pushed to Forgejo in one atomic push, by object ID; the mirror's own refs
 are created only once Forgejo has them, so a refused push leaves nothing
-behind.  Afterwards the verifier checks the new tags, and each signature
-goes into the audit log.
+behind.  If the push fails, Forgejo is asked whether the tags arrived,
+since its reply can be lost after it took them.  Afterwards the verifier
+checks the new tags, and each signature goes into the audit log.
 """
 
 import logging
@@ -37,6 +38,15 @@ log = logging.getLogger(__name__)
 
 class ApplyError(QmsError):
     """Nothing was signed; the message says why."""
+
+
+class PushUnconfirmed(ApplyError):
+    """The push failed and Forgejo could not say whether the tags arrived:
+    the outcome is not known."""
+
+    def __init__(self, message, tags):
+        super().__init__(message)
+        self.tags = tags
 
 
 @dataclass
@@ -70,6 +80,20 @@ def _timestamp(urls, data):
             errors.append(f"{url}: {e}")
     raise ApplyError("the timestamping authority could not be reached ("
                      + "; ".join(errors or ["none configured"]) + ")")
+
+
+def _arrived(mirror, refs):
+    """After a failed push: True if Forgejo has every tag (refs: name ->
+    object ID), False if it has none of them, None if it cannot tell."""
+    try:
+        remote = mirror.remote_tags()
+    except (OSError, ToolError):
+        return None
+    if all(remote.get(name) == oid for name, oid in refs.items()):
+        return True
+    if not any(name in remote for name in refs):
+        return False
+    return None
 
 
 def check_fresh(intent, auth, cfg, now):
@@ -216,21 +240,33 @@ def apply(svc, conn, intent, now=None):
             ts_oid = repo.mktag(ts_payload)
             made.append((name, sig_oid, ts_oid, gen_time, item, ds, assets))
 
-        refspecs = []
+        refs = {}
         for name, sig_oid, ts_oid, *_ in made:
-            refspecs += [f"{sig_oid}:refs/tags/{name.sig}",
-                         f"{ts_oid}:refs/tags/{name.ts}"]
+            refs[f"refs/tags/{name.sig}"] = sig_oid
+            refs[f"refs/tags/{name.ts}"] = ts_oid
         try:
             repo.run("push", "--atomic", "--quiet", mirror.remote_url,
-                     *refspecs)
+                     *(f"{oid}:{ref}" for ref, oid in refs.items()))
         except ToolError as e:
-            audit.append(conn, "push.fail", intent=intent.id,
-                         error=str(e)[:500])
-            raise ApplyError("Forgejo did not accept the signatures; "
-                             "nothing was signed") from None
-        for name, sig_oid, ts_oid, *_ in made:
-            repo.update_ref(f"refs/tags/{name.sig}", sig_oid)
-            repo.update_ref(f"refs/tags/{name.ts}", ts_oid)
+            arrived = _arrived(mirror, refs)
+            if arrived is None:
+                audit.append(conn, "push.unconfirmed", intent=intent.id,
+                             tags=list(refs), error=str(e)[:500])
+                raise PushUnconfirmed(
+                    "the push to Forgejo failed, and Forgejo could not be "
+                    "asked whether your signatures arrived.  QA has been "
+                    "told.  If they arrived, the signing page will show "
+                    "your rows as signed; if not, sign again",
+                    list(refs)) from None
+            if not arrived:
+                audit.append(conn, "push.fail", intent=intent.id,
+                             error=str(e)[:500])
+                raise ApplyError("Forgejo did not accept the signatures; "
+                                 "nothing was signed") from None
+            log.warning("intent %s: the push reported an error, but Forgejo "
+                        "has the tags: %s", intent.id[:12], e)
+        for ref, oid in refs.items():
+            repo.update_ref(ref, oid)
 
     # The service checks its own work with the verifier.
     verifier = Verifier(repo, state.trust, config)
