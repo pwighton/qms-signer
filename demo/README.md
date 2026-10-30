@@ -56,6 +56,9 @@ QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
     .venv/bin/python -m pytest -q tests/e2e -m demo
 ```
 
+Three of them click through in Chromium; for those, install the browser
+extra and Chromium once (`README.md`, Tests), or they are skipped.
+
 ## Without Docker (native mode)
 
 Needs the components downloaded in Phase 0 under `~/.local/opt`

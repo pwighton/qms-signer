@@ -158,7 +158,10 @@ def test_scenario_1_first_release(admin, tmp_path, capsys):
     tags = subprocess.run(["git", "-C", str(clone), "ls-remote", "--tags",
                            "origin"], capture_output=True, check=True,
                           text=True).stdout.splitlines()
+    # The first release's 17 documents (other tests sign other ones).
+    released = re.compile(r"refs/tags/(sig|ts)/(QM-001|SOP-0(0[1-9]|1[0-6]))/")
     tags = [t.split("\t")[1] for t in tags if not t.endswith("^{}")]
+    tags = [t for t in tags if released.match(t)]
     assert len([t for t in tags if t.startswith("refs/tags/sig/")]) == 51
     assert len([t for t in tags if t.startswith("refs/tags/ts/")]) == 51
 

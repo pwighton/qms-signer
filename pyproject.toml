@@ -25,6 +25,9 @@ service = [
     "markdown-it-py==4.2.0",
 ]
 dev = ["pytest==9.1.1"]
+# The end-to-end tests in a real browser (tests/e2e/test_browser.py); then
+# `playwright install chromium` once.
+browser = ["playwright==1.64.0"]
 
 [project.scripts]
 qms-verify = "qms_signer.cli.verify_main:main"

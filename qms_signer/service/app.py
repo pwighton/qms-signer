@@ -51,8 +51,8 @@ FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 # Login methods for signing that this version provides, in the order
 # offered.  SAML arrives with milestone M6.
 IMPLEMENTED = ("oidc", "forgejo")
-METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "University login",
-                "saml": "University login (SAML)"}
+METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login",
+                "saml": "Login (SAML)"}
 
 
 def available_methods(cfg, policy, person=None):

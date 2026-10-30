@@ -102,3 +102,13 @@ the key and chain from `demo/tsa/make-demo-ca.sh`, SSH keys are made per
 test session, and the service's tests use a small fake of Forgejo's API
 (`tests/support/fake_forgejo.py`) with a bare git repository.  The
 end-to-end tests in `tests/e2e` need a running demo (`demo/README.md`).
+Those in `tests/e2e/test_browser.py` click through in Chromium; they need
+the browser extra and Chromium once:
+
+```
+.venv/bin/pip install --uploaded-prior-to 2026-10-15T00:00:00Z \
+    -e '.[service,dev,browser]'
+.venv/bin/playwright install chromium
+```
+
+Without them, those tests are skipped.
