@@ -222,9 +222,17 @@ def test_five_failures_lock_signing_and_alert(site):
     assert ("signing is locked for you for 30 minutes. This incident has "
             "been reported.") in _text(r)
     assert "This incident has been reported." in _text(client.get(PAGE))
-    to, subject, _ = h.sent[-1]
+    to, subject, body = h.sent[-1]
     assert to == ["carol@demo.localhost", "security@demo.localhost"]
-    assert subject == "qms-signer: signing locked for bob"
+    assert subject == "qms-signer: signing locked for Bob Jones (p-bob)"
+    intent = intents.load(h.svc.connect(), intent_id)
+    assert body == (
+        "Signing is locked for Bob Jones (p-bob) for 30 minutes, after 5 "
+        "failed logins within 15 minutes.  If this was not them, someone "
+        "may be trying to sign in their name.\n\n"
+        "Last failure: Forgejo refused the credentials (401)\n"
+        f"Signer registry: {h.cfg.forgejo_url}/{FULL}/src/commit/"
+        f"{intent.record['branch_commit']}/.qms/signers.yaml")
     # Even the right password is refused now.
     r = enter(client, intent_id, username="bob", password="bob-pw")
     assert r.status_code == 403

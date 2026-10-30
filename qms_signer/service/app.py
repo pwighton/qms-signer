@@ -495,30 +495,34 @@ def _auth_failed(intent, method, e):
                  forge_user_id=user["id"], intent=intent.id,
                  reason=e.reason)
     notify_cfg = svc.cfg.notify
+    rec = intent.record
+    signer = _named(_registry_of(rec).people.get(rec["person"]),
+                    user["username"])
+    registry_link = (f"Signer registry: {svc.cfg.forgejo_url}/{rec['repo']}"
+                     f"/src/commit/{rec['branch_commit']}/.qms/signers.yaml")
+    # Details one per line, so mail programs link each address whole.
+    details = "\n".join(f"{label}: {value}" for label, value in e.details)
     if e.alert:
-        rec = intent.record
-        signer = _named(_registry_of(rec).people.get(rec["person"]),
-                        user["username"])
         svc.notifier.send(
             notify_cfg.qa + notify_cfg.security,
             f"qms-signer: wrong person at a signing login for {signer}",
             f"While {signer} was signing, the login was made by someone "
-            "else.  Nothing was signed.\n\n"
-            + "\n".join(f"{label}: {value}" for label, value in e.details)
-            + f"\nSigner registry: {svc.cfg.forgejo_url}/{rec['repo']}/src/"
-            f"commit/{rec['branch_commit']}/.qms/signers.yaml")
+            f"else.  Nothing was signed.\n\n{details}\n{registry_link}")
     if e.counts and auth_base.record_failure(conn, svc.cfg.auth, user["id"],
                                              user["username"], e.reason):
         audit.append(conn, "lockout", forge_user_id=user["id"],
                      username=user["username"])
+        last = ("a login by someone else\n" + details if e.alert
+                else e.reason)
         svc.notifier.send(
             notify_cfg.qa + notify_cfg.security,
-            f"qms-signer: signing locked for {user['username']}",
-            f"Signing is locked for {user['username']} (Forgejo account "
-            f"{user['id']}) after {svc.cfg.auth.max_failures} failed logins "
-            f"within {svc.cfg.auth.failure_window_s // 60} minutes.  The "
-            f"last failure: {e.reason}.\n\nIf this was not them, someone "
-            "may be trying to sign in their name.")
+            f"qms-signer: signing locked for {signer}",
+            f"Signing is locked for {signer} for "
+            f"{svc.cfg.auth.lockout_s // 60} minutes, after "
+            f"{svc.cfg.auth.max_failures} failed logins within "
+            f"{svc.cfg.auth.failure_window_s // 60} minutes.  If this was "
+            "not them, someone may be trying to sign in their name.\n\n"
+            f"Last failure: {last}\n{registry_link}")
         return _message("Signing locked", "Too many failed logins: signing "
                         f"is locked for you for "
                         f"{svc.cfg.auth.lockout_s // 60} minutes.  This "

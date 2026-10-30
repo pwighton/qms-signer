@@ -151,6 +151,18 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
         "SELECT COUNT(*) FROM failures").fetchone()[0] == 1
 
 
+def test_five_logins_by_someone_else_lock_signing(site):
+    h = site
+    for _ in range(5):
+        client, intent_id, r = sign_with(h, sub=SUB["carol"])
+    assert "signing is locked for you for 30 minutes" in _text(r)
+    to, subject, body = h.sent[-1]
+    assert subject == "qms-signer: signing locked for Bob Jones (p-bob)"
+    assert ("Last failure: a login by someone else\n"
+            "Logged in as: Carol Diaz (p-carol)\n") in body
+    assert ";" not in body
+
+
 def test_an_unknown_account_is_the_wrong_person_too(site):
     client, intent_id, r = sign_with(site, sub="ffffffff-0000-4000-8000-0")
     assert "made by someone else" in _text(r)
