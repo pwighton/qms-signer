@@ -254,9 +254,9 @@ def apply(svc, conn, intent, now=None):
                              tags=list(refs), error=str(e)[:500])
                 raise PushUnconfirmed(
                     "the push to Forgejo failed, and Forgejo could not be "
-                    "asked whether your signatures arrived.  QA has been "
-                    "told.  If they arrived, the signing page will show "
-                    "your rows as signed; if not, sign again",
+                    "asked whether your signatures arrived.  This incident "
+                    "has been reported.  If they arrived, the signing page "
+                    "will show your rows as signed; if not, sign again",
                     list(refs)) from None
             if not arrived:
                 audit.append(conn, "push.fail", intent=intent.id,

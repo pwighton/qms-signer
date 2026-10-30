@@ -219,7 +219,9 @@ def test_five_failures_lock_signing_and_alert(site):
                      password="x").status_code == 401
     r = enter(client, intent_id, username="bob", password="x")
     assert r.status_code == 403
-    assert "signing is locked for you for 30 minutes" in _text(r)
+    assert ("signing is locked for you for 30 minutes. This incident has "
+            "been reported.") in _text(r)
+    assert "This incident has been reported." in _text(client.get(PAGE))
     to, subject, _ = h.sent[-1]
     assert to == ["carol@demo.localhost", "security@demo.localhost"]
     assert subject == "qms-signer: signing locked for bob"

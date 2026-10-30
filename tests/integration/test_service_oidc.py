@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from joserfc.jwk import RSAKey
 
-from qms_signer.service import audit, evidence
+from qms_signer.service import audit, evidence, intents
 from qms_signer.service.app import create_app
 from qms_signer.service.config import Auth, Oidc
 
@@ -131,16 +131,21 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
     client, intent_id, r = sign_with(h, sub=SUB["carol"])
     assert r.status_code == 401
     assert ("The university login was made by someone else. Nothing was "
-            "signed, and this incident has been recorded.") in _text(r)
+            "signed, and this incident has been reported.") in _text(r)
     assert h.remote_git("tag", "-l") == ""
     to, subject, body = h.sent[-1]
     assert to == ["carol@demo.localhost", "security@demo.localhost"]
-    assert subject == "qms-signer: wrong person at a signing login for bob"
-    # One value per line, so a mail program links the address whole.
+    assert subject == ("qms-signer: wrong person at a signing login for "
+                       "Bob Jones (p-bob)")
+    assert body.startswith("While Bob Jones (p-bob) was signing, ")
+    # One value per line, so a mail program links each address whole.
+    intent = intents.load(h.svc.connect(), intent_id)
     assert body.endswith(
-        "Logged in as: p-carol (ID in the signer registry)\n"
+        "Logged in as: Carol Diaz (p-carol)\n"
         f"Login system: {ISS}\n"
-        f"Account ID there: {SUB['carol']}")
+        f"Account ID there: {SUB['carol']}\n"
+        f"Signer registry: {h.cfg.forgejo_url}/{FULL}/src/commit/"
+        f"{intent.record['branch_commit']}/.qms/signers.yaml")
     assert ";" not in body
     assert h.svc.connect().execute(
         "SELECT COUNT(*) FROM failures").fetchone()[0] == 1

@@ -419,6 +419,17 @@ def _own_intent(intent_id):
     return intent
 
 
+def _registry_of(rec):
+    """The signer registry the intent named."""
+    mirror = _svc().mirrors[rec["repo"]]
+    return parse_registry(mirror.repo.cat_blob(rec["registry"]))
+
+
+def _named(person, otherwise):
+    """A registry entry as "legal name (registry ID)"."""
+    return f"{person.legal_name} ({person.id})" if person else otherwise
+
+
 def _pull_link(rec):
     return url_for("pull_page", owner=rec["repo"].split("/")[0],
                    name=rec["repo"].split("/")[1], number=rec["pull"])
@@ -469,8 +480,8 @@ def _usable_intent(intent_id, method):
         return redirect(url_for("intent_page", intent_id=intent_id))
     if auth_base.locked_until(_conn(), session["user"]["id"]):
         return _message("Signing locked", "Too many failed logins: signing "
-                        "is locked for you for now.  QA has been told.",
-                        _pull_link(intent.record), 403)
+                        "is locked for you for now.  This incident has been "
+                        "reported.", _pull_link(intent.record), 403)
     return intent
 
 
@@ -485,14 +496,17 @@ def _auth_failed(intent, method, e):
                  reason=e.reason)
     notify_cfg = svc.cfg.notify
     if e.alert:
+        rec = intent.record
+        signer = _named(_registry_of(rec).people.get(rec["person"]),
+                        user["username"])
         svc.notifier.send(
             notify_cfg.qa + notify_cfg.security,
-            f"qms-signer: wrong person at a signing login for "
-            f"{user['username']}",
-            f"While {user['username']} (Forgejo account {user['id']}) was "
-            "signing, the login was made by someone else.  Nothing was "
-            "signed.\n\n" + "\n".join(f"{label}: {value}"
-                                      for label, value in e.details))
+            f"qms-signer: wrong person at a signing login for {signer}",
+            f"While {signer} was signing, the login was made by someone "
+            "else.  Nothing was signed.\n\n"
+            + "\n".join(f"{label}: {value}" for label, value in e.details)
+            + f"\nSigner registry: {svc.cfg.forgejo_url}/{rec['repo']}/src/"
+            f"commit/{rec['branch_commit']}/.qms/signers.yaml")
     if e.counts and auth_base.record_failure(conn, svc.cfg.auth, user["id"],
                                              user["username"], e.reason):
         audit.append(conn, "lockout", forge_user_id=user["id"],
@@ -507,8 +521,9 @@ def _auth_failed(intent, method, e):
             "may be trying to sign in their name.")
         return _message("Signing locked", "Too many failed logins: signing "
                         f"is locked for you for "
-                        f"{svc.cfg.auth.lockout_s // 60} minutes.  QA has "
-                        "been told.", _pull_link(intent.record), 403)
+                        f"{svc.cfg.auth.lockout_s // 60} minutes.  This "
+                        "incident has been reported.",
+                        _pull_link(intent.record), 403)
     return None
 
 
@@ -538,19 +553,19 @@ def _oidc_result(intent, flow):
     # The person who logged in must be the person signing, by the registry
     # the intent named (the one the signature will name).
     rec = intent.record
-    mirror = svc.mirrors[rec["repo"]]
-    registry = parse_registry(mirror.repo.cat_blob(rec["registry"]))
+    registry = _registry_of(rec)
     signer = registry.people.get(rec["person"])
     if signer is None or not auth_subject_matches(signer, "oidc", subject):
         other = next((p.id for p in registry.people.values()
                       if auth_subject_matches(p, "oidc", subject)), None)
         raise auth_base.AuthFailure(
             "The university login was made by someone else.  Nothing was "
-            "signed, and this incident has been recorded.",
+            "signed, and this incident has been reported.",
             f"logged in as {other or 'an unknown account'} ({subject})",
             alert=True, details=[
-                ("Logged in as", f"{other} (ID in the signer registry)"
-                 if other else "an account not in the signer registry"),
+                ("Logged in as", _named(registry.people.get(other),
+                                        "an account not in the signer "
+                                        "registry")),
                 ("Login system", cfg.issuer),
                 ("Account ID there", claims["sub"])])
     skew = svc.cfg.auth.auth_skew_s
@@ -604,8 +619,8 @@ def _signing_routes(app):
         uid = session["user"]["id"]
         if auth_base.locked_until(_conn(), uid):
             return _message("Signing locked", "Too many failed logins: "
-                            "signing is locked for you for now.  QA has been "
-                            "told.", back, 403)
+                            "signing is locked for you for now.  This "
+                            "incident has been reported.", back, 403)
         pr = svc.forgejo.pull(rc.full_name, number)
         if pr.get("state") != "open" or is_fork(pr, rc.full_name):
             return _message("Cannot sign", "This pull request cannot be "

@@ -14,7 +14,8 @@ Ask QA.</p>
 {% endif %}
 {% if locked %}
 <p class="warn">Signing is locked for you after too many failed logins.
-QA has been told.  Try again later, or ask QA.</p>
+This incident has been reported.  Try again later, or ask
+QA.</p>
 {% endif %}
 {% set signing = methods and not locked and person is not none %}
 
