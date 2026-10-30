@@ -253,6 +253,14 @@ def test_two_factor_codes_are_needed_and_used_once(site):
     r = enter(client, intent_id, username="bob", password="bob-pw",
               code="123456")
     assert "That code has been used already." in _text(r)
+    # It is audited, but does not count towards the lockout: only the first
+    # attempt, without a code, does.
+    conn = h.svc.connect()
+    assert [row[0] for row in conn.execute(
+        "SELECT reason FROM failures")] == ["Forgejo refused the credentials "
+                                           "(401)"]
+    assert [e["data"]["reason"] for e in audit.entries(conn)
+            if e["event"] == "reauth.fail"][-1] == "two-factor code replayed"
 
 
 def test_accounts_from_other_login_sources_cannot_use_it(site):

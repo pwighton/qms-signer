@@ -17,7 +17,9 @@ Checks, in order:
   source in the allowlist (default: local accounts only, since accounts
   from OAuth2 sources can set a password without knowing an old one);
 - a code is accepted once only: Forgejo's Basic auth does not remember used
-  codes, so the service does.
+  codes, so the service does, for 5 minutes (Forgejo accepts a code for
+  90 s).  A reused code is refused but does not count towards the lockout,
+  since it is far more often the person signing twice within a minute.
 
 Users with WebAuthn keys are refused by Forgejo.  The service cannot tell
 whether a person has two-factor enrolled, so it records only whether a code
@@ -83,7 +85,8 @@ def check(conn, forgejo, user, form, allowed_sources):
         ).fetchone()
         if seen:
             raise AuthFailure("That code has been used already.  Wait for "
-                              "the next one.", "two-factor code replayed")
+                              "the next one.", "two-factor code replayed",
+                              counts=False)
         conn.execute("INSERT INTO totp_used (forge_user_id, code_hash, used) "
                      "VALUES (?, ?, ?)",
                      (user["id"], _code_hash(user["id"], code), now))
