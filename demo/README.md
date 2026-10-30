@@ -2,7 +2,7 @@
 
 Status: milestone M6.  People sign with the institution login: on the
 signing page they tick the rows and click "Sign the ticked rows", then
-"Login" (OIDC) or "Login (SAML)", and Keycloak asks for their password
+"Login (OIDC)" or "Login (SAML)", and Keycloak asks for their password
 again even though they are logged in.  The walkthrough, `DEMO.md`, comes in
 D3; until then `tests/e2e/test_demo_scenarios.py` follows its Scenarios 1
 and 2, with Bob signing by SAML.  The "Forgejo password" method is tested

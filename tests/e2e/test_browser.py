@@ -146,7 +146,7 @@ def test_signing_in_a_browser(people, browser_pull):
 
     # The forced login: Keycloak asks for the password although Alice is
     # logged in.  A wrong one is Keycloak's to refuse.
-    page.get_by_role("link", name="Login", exact=True).click()
+    page.get_by_role("link", name="Login (OIDC)", exact=True).click()
     sync_api.expect(page.get_by_text(
         "Please re-authenticate to continue")).to_be_visible()
     page.fill("#password", "wrong-password")

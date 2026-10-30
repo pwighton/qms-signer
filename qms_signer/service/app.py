@@ -49,7 +49,7 @@ FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 # Login methods for signing, in the order offered.
 IMPLEMENTED = ("oidc", "saml", "forgejo")
-METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login",
+METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login (OIDC)",
                 "saml": "Login (SAML)"}
 
 
