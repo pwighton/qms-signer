@@ -31,14 +31,17 @@ class AuthFailure(Exception):
     """A failed re-authentication.  `message` is shown to the person;
     `reason` goes to the audit log; `counts` says whether it counts towards
     lockout; `alert` whether QA and IT security are told at once (someone
-    else's login at a person's signing)."""
+    else's login at a person's signing), with `details` as (label, value)
+    lines for that email."""
 
-    def __init__(self, message, reason, counts=True, alert=False):
+    def __init__(self, message, reason, counts=True, alert=False,
+                 details=()):
         super().__init__(message)
         self.message = message
         self.reason = reason
         self.counts = counts
         self.alert = alert
+        self.details = details
 
 
 def locked_until(conn, forge_user_id):

@@ -490,8 +490,9 @@ def _auth_failed(intent, method, e):
             f"qms-signer: wrong person at a signing login for "
             f"{user['username']}",
             f"While {user['username']} (Forgejo account {user['id']}) was "
-            f"signing, the login was made by someone else: {e.reason}.\n\n"
-            "Nothing was signed.  Find out who was at the keyboard.")
+            "signing, the login was made by someone else.  Nothing was "
+            "signed.\n\n" + "\n".join(f"{label}: {value}"
+                                      for label, value in e.details))
     if e.counts and auth_base.record_failure(conn, svc.cfg.auth, user["id"],
                                              user["username"], e.reason):
         audit.append(conn, "lockout", forge_user_id=user["id"],
@@ -545,9 +546,13 @@ def _oidc_result(intent, flow):
                       if auth_subject_matches(p, "oidc", subject)), None)
         raise auth_base.AuthFailure(
             "The university login was made by someone else.  Nothing was "
-            "signed, and QA has been told.",
+            "signed, and this incident has been recorded.",
             f"logged in as {other or 'an unknown account'} ({subject})",
-            alert=True)
+            alert=True, details=[
+                ("Logged in as", f"{other} (ID in the signer registry)"
+                 if other else "an account not in the signer registry"),
+                ("Login system", cfg.issuer),
+                ("Account ID there", claims["sub"])])
     skew = svc.cfg.auth.auth_skew_s
     if not (intent.created - skew <= when <= time.time() + skew):
         raise auth_base.AuthFailure(

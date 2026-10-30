@@ -130,12 +130,18 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
     h = site
     client, intent_id, r = sign_with(h, sub=SUB["carol"])
     assert r.status_code == 401
-    assert "The university login was made by someone else." in _text(r)
+    assert ("The university login was made by someone else. Nothing was "
+            "signed, and this incident has been recorded.") in _text(r)
     assert h.remote_git("tag", "-l") == ""
     to, subject, body = h.sent[-1]
     assert to == ["carol@demo.localhost", "security@demo.localhost"]
     assert subject == "qms-signer: wrong person at a signing login for bob"
-    assert "logged in as p-carol" in body
+    # One value per line, so a mail program links the address whole.
+    assert body.endswith(
+        "Logged in as: p-carol (ID in the signer registry)\n"
+        f"Login system: {ISS}\n"
+        f"Account ID there: {SUB['carol']}")
+    assert ";" not in body
     assert h.svc.connect().execute(
         "SELECT COUNT(*) FROM failures").fetchone()[0] == 1
 
@@ -143,7 +149,8 @@ def test_someone_elses_login_signs_nothing_and_alerts(site):
 def test_an_unknown_account_is_the_wrong_person_too(site):
     client, intent_id, r = sign_with(site, sub="ffffffff-0000-4000-8000-0")
     assert "made by someone else" in _text(r)
-    assert "logged in as an unknown account" in site.sent[-1][2]
+    assert "Logged in as: an account not in the signer registry" in (
+        site.sent[-1][2])
 
 
 # --- replies that do not check out ------------------------------------------
