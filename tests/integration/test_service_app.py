@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import time
+from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -213,10 +214,11 @@ def test_someone_not_in_the_registry_is_told_so(site):
 def test_a_pull_request_from_a_fork_says_what_to_do(site):
     site.fake.pulls[1]["head"]["repo"]["full_name"] = "alice/obs-qms"
     login(site, 9, "bob")
-    html = " ".join(site.client.get(PAGE).get_data(as_text=True).split())
-    assert ("This pull request comes from a fork, so it cannot be signed"
-            in html)
-    assert f"which must be a branch of {FULL}." in html
+    html = unescape(" ".join(
+        site.client.get(PAGE).get_data(as_text=True).split()))
+    assert ("This pull request's changes are on a branch of a fork "
+            "(alice/obs-qms), so they cannot be signed.") in html
+    assert f"it can only do that on a branch of {FULL}." in html
     assert 'name="row"' not in html
 
 

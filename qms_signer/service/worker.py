@@ -47,14 +47,17 @@ def is_fork(pr, full_name):
     return head_repo.get("full_name") != full_name
 
 
-def fork_problem(full_name):
+def fork_problem(pr, full_name):
     """Why a pull request from a fork cannot be signed, and what to do."""
-    return ("This pull request comes from a fork, so it cannot be signed: "
-            "qms-signer fills in the Approvals tables on the pull request's "
-            f"branch, which must be a branch of {full_name}.  Close it and "
-            "open one from a branch here: in Forgejo's editor, choose "
-            '"Create a new branch for this commit and start a pull '
-            'request".')
+    fork = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    return ("This pull request's changes are on a branch of a fork "
+            f"({fork}), so they cannot be signed.  Once everyone has "
+            "signed, qms-signer writes the names into each document's "
+            "Approvals table by adding a commit to the branch with the "
+            f"changes, and it can only do that on a branch of {full_name}.  "
+            "To sign these changes, close this pull request and make them on "
+            "a new branch here: in Forgejo's editor, choose \"Create a new "
+            "branch for this commit and start a pull request\".")
 
 
 class Worker:
@@ -74,7 +77,7 @@ class Worker:
             return None
         if is_fork(pr, full):
             state = PullState(full, number, head=head,
-                              problems=[fork_problem(full)])
+                              problems=[fork_problem(pr, full)])
         else:
             state = evaluate_pull(mirror, number, head)
             if fillcommit.files_to_fill(state):

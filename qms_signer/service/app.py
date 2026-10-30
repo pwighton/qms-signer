@@ -301,7 +301,7 @@ def _routes(app, csrf, oauth):
         head = mirror.pull_head(number)
         if is_fork(pr, rc.full_name):
             state = PullState(rc.full_name, number, head=head,
-                              problems=[fork_problem(rc.full_name)])
+                              problems=[fork_problem(pr, rc.full_name)])
         else:
             state = evaluate_pull(mirror, number, head)
         uid = session["user"]["id"]
