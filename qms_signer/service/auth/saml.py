@@ -35,8 +35,9 @@ from defusedxml import ElementTree
 from saml2 import BINDING_HTTP_POST, BINDING_HTTP_REDIRECT
 from saml2.client import Saml2Client
 from saml2.config import SPConfig
+from saml2.metadata import entity_descriptor
 from saml2.response import StatusError
-from saml2.saml import NAMEID_FORMAT_PERSISTENT
+from saml2.saml import NAMEID_FORMAT_PERSISTENT, NAME_FORMAT_BASIC
 from saml2.time_util import str_to_time
 
 from .base import AuthFailure
@@ -142,6 +143,26 @@ class Provider:
             raise AuthFailure(UNVERIFIED, f"SAML Response from "
                               f"{resp.issuer()!r}")
         return resp
+
+
+def sp_metadata(cfg, acs_url):
+    """This service's own SAML metadata, for central IT to register it with
+    the login system.  It has no certificates: requests are not signed, and
+    replies need not be encrypted."""
+    sp = {"endpoints": {"assertion_consumer_service": [
+              (acs_url, BINDING_HTTP_POST)]},
+          "authn_requests_signed": False,
+          "want_assertions_signed": True,
+          "want_response_signed": False}
+    if cfg.subject_attribute:
+        sp.update(required_attributes=[cfg.subject_attribute],
+                  requested_attribute_name_format=NAME_FORMAT_BASIC)
+    else:
+        sp["name_id_format"] = [NAMEID_FORMAT_PERSISTENT]
+    conf = SPConfig().load({"entityid": cfg.sp_entity_id,
+                            "name": "qms-signer", "service": {"sp": sp}})
+    conf.xmlsec_binary = None  # no list of xmlsec1's algorithms
+    return str(entity_descriptor(conf))
 
 
 def in_response_to(response):

@@ -174,6 +174,10 @@ assertions, and the persistent NameID or the agreed attribute released.
 Either way it is a client of its own, used only for signing, so its
 settings can differ from everyday login.
 
+For SAML, central IT can import qms-signer's own metadata, which states
+the entity ID, the assertion consumer service and what qms-signer asks
+for, from `https://<signer>/auth/saml/metadata`.
+
 Checked: **C**.  `qms-signer check-config` reads the discovery document and
 keys, or the SAML metadata.
 

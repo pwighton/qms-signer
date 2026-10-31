@@ -286,6 +286,29 @@ def test_the_page_offers_saml_only_to_people_with_that_identity(site):
     assert 'name="row"' not in page
 
 
+def test_the_service_publishes_its_metadata(site):
+    """Central IT can register qms-signer from its metadata: an identity
+    provider importing it learns where to post Responses."""
+    from saml2.config import IdPConfig
+    r = site.app.test_client().get("/auth/saml/metadata")  # no login
+    assert r.status_code == 200
+    assert r.content_type == "application/samlmetadata+xml"
+    xml = r.get_data(as_text=True)
+    assert 'WantAssertionsSigned="true"' in xml
+    assert 'AuthnRequestsSigned="false"' in xml
+    assert f'Name="{ATTRIBUTE}"' in xml and "SigningMethod" not in xml
+    idp = IdPConfig().load({
+        "entityid": ISS, "xmlsec_binary": XMLSEC,
+        "metadata": {"inline": [xml]},
+        "service": {"idp": {"endpoints": {"single_sign_on_service": [
+            (f"{ISS}/sso",
+             "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect")]}}}})
+    acs = idp.metadata.assertion_consumer_service(SP_ENTITY_ID)
+    assert [(a["binding"], a["location"]) for a in acs] == [(
+        "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+        f"{BASE_URL}/auth/saml/acs")]
+
+
 # --- enrolment --------------------------------------------------------------
 
 def test_enroll_shows_the_saml_values_for_the_registry(site):

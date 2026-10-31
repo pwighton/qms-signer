@@ -856,6 +856,16 @@ def _signing_routes(app):
                             _pull_link(intent.record), 503)
         return redirect(url)
 
+    # Public: what central IT imports to register this service.
+    @app.get("/auth/saml/metadata")
+    def saml_metadata():
+        if not _saml_on():
+            abort(404)
+        svc = _svc()
+        xml = _saml().sp_metadata(svc.cfg.auth.saml,
+                                  f"{svc.cfg.base_url}/auth/saml/acs")
+        return xml, 200, {"Content-Type": "application/samlmetadata+xml"}
+
     # The provider's page posts the Response here, cross-site, so without
     # the session cookie: it is only held, and the browser sent on to a
     # page that has the session.
