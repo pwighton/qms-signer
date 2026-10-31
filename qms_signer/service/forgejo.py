@@ -6,6 +6,9 @@ and never retries, so nothing here is relied on to have happened: the
 worker's sweep repeats the checks (design plan, Step 1).
 """
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
 import requests
 
 from ..core.errors import QmsError
@@ -48,6 +51,17 @@ class Forgejo:
 
     def api(self, method, path, **kw):
         return self.call(method, f"/api/v1{path}", **kw)
+
+    def clock_offset(self):
+        """Forgejo's clock less this machine's, in seconds, from the Date
+        header of a reply."""
+        try:
+            r = self.http.get(f"{self.base}/api/v1/version",
+                              timeout=self.timeout)
+            theirs = parsedate_to_datetime(r.headers["Date"])
+        except (requests.RequestException, KeyError, ValueError) as e:
+            raise ForgejoError(f"Forgejo's clock: {e}") from None
+        return (theirs - datetime.now(timezone.utc)).total_seconds()
 
     def pages(self, path, params=None, limit=50):
         items, page = [], 1

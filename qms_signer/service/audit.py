@@ -23,7 +23,7 @@ EVENTS = {
     "signature.created", "signature.unverified", "table.filled",
     "push.fail", "push.unconfirmed", "anomaly.tag_missing",
     "anomaly.tag_changed", "anomaly.unsigned_on_main",
-    "anomaly.table_mismatch", "anchor",
+    "anomaly.table_mismatch", "anchor", "forgejo.audit", "backup",
 }
 
 

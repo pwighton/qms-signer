@@ -1,6 +1,7 @@
-"""The worker: webhook jobs, the sweep of open pull requests, and the checks
+"""The worker: webhook jobs, the sweep of open pull requests, the checks
 of the controlled branch and of the signature tags (design plan, Steps 1
-and 8).
+and 8), and housekeeping: the audit log's anchor, the check of Forgejo's
+settings and the backups, each when its settings say it is due.
 
 Webhooks are only hints that make a check happen sooner.  The sweep checks
 every open pull request on a timer (2 minutes by default), so a lost
@@ -13,7 +14,7 @@ import signal
 import time
 
 from ..core.errors import QmsError, ToolError
-from . import audit, db, fillcommit
+from . import anchor, audit, backup, db, fillcommit, forgejo_audit
 from .forgejo import Forgejo
 from .mirror import Mirror
 from .notify import Notifier, alert
@@ -209,6 +210,14 @@ class Worker:
         for full in self.svc.mirrors:
             self._guarded(f"{full} sweep", self.sweep, full)
             self._guarded(f"{full} branch", self.check_branch, full)
+        self.housekeeping()
+
+    def housekeeping(self):
+        """The scheduled jobs, each run only when due."""
+        self._guarded("anchor", anchor.run_if_due, self.svc, self.conn)
+        self._guarded("forgejo audit", forgejo_audit.run_if_due, self.svc,
+                      self.conn)
+        self._guarded("backup", backup.run_if_due, self.svc, self.conn)
 
     def stop(self, *_):
         self._stop = True
@@ -226,6 +235,7 @@ class Worker:
                 for full in self.svc.mirrors:
                     self._guarded(f"{full} branch", self.check_branch, full)
                 db.delete_expired_sessions(self.conn)
+                self.housekeeping()
                 next_branch = now + self.cfg.main_check_s
             if now >= next_sweep:
                 for full in self.svc.mirrors:

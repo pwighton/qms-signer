@@ -102,6 +102,33 @@ class Signing:
 
 
 @dataclass
+class AuditAnchor:
+    """How often the audit log is anchored (design plan, *The audit log*;
+    WI-003): at most once per `interval_days` (0: never automatically), and
+    with `only_with_activity`, only when the log has new entries."""
+    interval_days: int = 1
+    only_with_activity: bool = True
+
+
+@dataclass
+class ForgejoAudit:
+    """The weekly check of Forgejo's settings (WI-003).  It runs
+    automatically only with a token: a read-only token of an account that
+    administers the repositories the service looks after."""
+    interval_days: int = 7
+    token: str | None = None
+
+
+@dataclass
+class Backup:
+    """The worker's backups of the service's own state (WI-003); 0: none
+    automatically.  `folder` None means `<state_dir>/backups`."""
+    interval_days: int = 1
+    folder: Path | None = None
+    keep: int = 14
+
+
+@dataclass
 class Config:
     base_url: str
     state_dir: Path
@@ -122,6 +149,10 @@ class Config:
     pr_sweep_s: int = 120
     main_check_s: int = 900
     session_minutes: int = 30
+    anchor: AuditAnchor = field(default_factory=AuditAnchor)
+    forgejo_audit: ForgejoAudit = field(default_factory=ForgejoAudit)
+    backup: Backup = field(default_factory=Backup)
+    source: Path | None = None  # the file it was read from
     raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -131,6 +162,10 @@ class Config:
     @property
     def db_path(self):
         return self.state_dir / "qms-signer.db"
+
+    @property
+    def backup_folder(self):
+        return self.backup.folder or self.state_dir / "backups"
 
     def repo(self, owner, name):
         return self.repos.get(f"{owner}/{name}")
@@ -247,6 +282,41 @@ def _auth(doc):
         forgejo_source_ids=sources)
 
 
+def _count(table, key, section, default):
+    """A whole number of zero or more (0 switches a schedule off)."""
+    value = table.get(key, default)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ConfigError(f"[{section}] {key} must be 0 or more")
+    return value
+
+
+def _flag(table, key, section, default):
+    value = table.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"[{section}] {key} must be true or false")
+    return value
+
+
+def _housekeeping(doc):
+    audit = doc.get("audit", {})
+    anchor = AuditAnchor(
+        interval_days=_count(audit, "anchor_interval_days", "audit", 1),
+        only_with_activity=_flag(audit, "anchor_only_with_activity",
+                                 "audit", True))
+    fa = doc.get("forgejo_audit", {})
+    token = (_secret(fa, "token_file", "forgejo_audit")
+             if fa.get("token_file") else None)
+    forgejo_audit = ForgejoAudit(
+        interval_days=_count(fa, "interval_days", "forgejo_audit", 7),
+        token=token)
+    b = doc.get("backup", {})
+    backup = Backup(
+        interval_days=_count(b, "interval_days", "backup", 1),
+        folder=Path(b["folder"]) if b.get("folder") else None,
+        keep=_int(b, "keep", "backup", 14))
+    return anchor, forgejo_audit, backup
+
+
 def _signing(doc):
     table = doc.get("signing", {})
     key = table.get("key_file")
@@ -266,6 +336,7 @@ def parse(text):
     notify = doc.get("notify", {})
     timing = doc.get("timing", {})
     base_url = _str(service, "base_url", "service").rstrip("/")
+    anchor, forgejo_audit, backup = _housekeeping(doc)
     return Config(
         base_url=base_url,
         state_dir=Path(_str(service, "state_dir", "service")),
@@ -294,6 +365,9 @@ def parse(text):
         pr_sweep_s=_int(timing, "pr_sweep_s", "timing", 120),
         main_check_s=_int(timing, "main_check_s", "timing", 900),
         session_minutes=_int(service, "session_minutes", "service", 30),
+        anchor=anchor,
+        forgejo_audit=forgejo_audit,
+        backup=backup,
         raw=doc,
     )
 
@@ -303,4 +377,6 @@ def load(path):
         text = Path(path).read_text()
     except OSError as e:
         raise ConfigError(f"cannot read {path}: {e.strerror}") from None
-    return parse(text)
+    cfg = parse(text)
+    cfg.source = Path(path)
+    return cfg

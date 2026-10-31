@@ -4,11 +4,13 @@
     qms-signer worker [--once]                     sweeps and checks
     qms-signer check-config                        read and check the config
     qms-signer audit-verify                        check the audit log chain
+    qms-signer anchor                              anchor the audit log now
+    qms-signer forgejo-audit [--token-file F]      check Forgejo's settings
+    qms-signer backup [FOLDER]                     back up the service's state
     qms-signer unlock USERNAME                     end a signing lockout
 
 The configuration file is --config FILE, or the file named by
-QMS_SIGNER_CONFIG, or /etc/qms-signer/config.toml.  The other commands in
-the design plan (audit-report, export, forgejo-audit) arrive with M7.
+QMS_SIGNER_CONFIG, or /etc/qms-signer/config.toml.
 
 Exit status: 0 on success, 1 when a check fails, 2 for usage or
 configuration errors.
@@ -19,8 +21,9 @@ import logging
 import os
 import shutil
 import sys
+from pathlib import Path
 
-from ..core.errors import QmsError
+from ..core.errors import QmsError, ToolError
 from ..service import config as config_mod
 
 DEFAULT_CONFIG = "/etc/qms-signer/config.toml"
@@ -110,15 +113,104 @@ def _check_saml(cfg):
     return True
 
 
+def _anchors(svc, notes=None):
+    """Every `audit/` tag, read once even if several repositories hold it,
+    with problems if they disagree.  Fetched from Forgejo first; if it
+    cannot be reached, the service's own copies are used, with a note."""
+    from ..service import anchor
+    from ..service.forgejo import ForgejoError
+    from ..service.reconcile import load_trusted
+    notes = [] if notes is None else notes
+    found = {}
+    for full, mirror in svc.mirrors.items():
+        with mirror.lock():
+            try:
+                mirror.fetch_branch()
+                mirror.sync_tags()
+            except (ToolError, ForgejoError) as e:
+                notes.append(f"{full}: Forgejo could not be reached, so the "
+                             f"anchors in the service's copy were used "
+                             f"({str(e)[:200]})")
+            if not (mirror.path / "HEAD").exists() or not mirror.repo.ref(
+                    mirror.branch_ref):
+                continue  # no copy yet, so no anchors to read
+            trust, config, errors = load_trusted(
+                mirror.repo, mirror.branch_ref, mirror.cfg.pins)
+            if config is None:
+                raise QmsError(f"{full}: " + "; ".join(errors))
+            for ref in mirror.repo.for_each_ref(anchor.PREFIX):
+                a = anchor.read(mirror.repo, ref.name,
+                                config.allowed_signers, config.tsa_roots)
+                seen = found.setdefault(a.tag, a)
+                if (seen.entry, seen.hash) != (a.entry, a.hash):
+                    seen.problems.append(f"differs in {full}")
+    return list(found.values())
+
+
 def cmd_audit_verify(args, cfg):
-    from ..service import audit, db
+    from ..service import anchor, audit, db
+    from ..service.worker import Service
     conn = db.connect(cfg.db_path)
     problems, count, last = audit.verify(conn)
+    notes = []
+    anchors = _anchors(Service(cfg), notes)
+    problems += anchor.check(conn, anchors)
     for p in problems:
         print(f"problem: {p}")
+    for n in notes:
+        print(f"note: {n}")
     print(f"{count} entries; last hash {last}")
-    print("ok" if not problems else "the chain is broken")
+    newest, after = anchor.since_latest(conn, anchors)
+    if newest:
+        print(f"{len(anchors)} anchors; the latest, {newest.tag}, covers "
+              f"entries up to {newest.entry}; {after} entries since")
+    else:
+        print(f"no anchors yet; {after} entries not anchored")
+    print("ok" if not problems else "problems found")
     return 0 if not problems else 1
+
+
+def cmd_anchor(args, cfg):
+    from ..service import anchor, db
+    from ..service.worker import Service
+    svc = Service(cfg)
+    try:
+        data = anchor.make(svc, db.connect(cfg.db_path))
+    except anchor.AnchorError as e:
+        print(f"qms-signer: {e}", file=sys.stderr)
+        return 1
+    print(f"anchored entry {data['entry']} as {data['tag']} in "
+          f"{', '.join(data['repos'])}")
+    return 0
+
+
+def cmd_forgejo_audit(args, cfg):
+    from ..service import db, forgejo_audit
+    from ..service.forgejo import Forgejo
+    from ..service.worker import Service
+    token = cfg.forgejo_audit.token
+    if args.token_file:
+        token = Path(args.token_file).read_text().strip()
+    if not token:
+        print("qms-signer: forgejo-audit needs a token: --token-file, or "
+              "[forgejo_audit] token_file", file=sys.stderr)
+        return 2
+    api = Forgejo(cfg.forgejo_internal, token)
+    if args.email:
+        report = forgejo_audit.run_and_report(
+            Service(cfg), db.connect(cfg.db_path), api)
+    else:
+        report = forgejo_audit.run(cfg, api)
+    print(report.text())
+    return 0 if report.ok else 1
+
+
+def cmd_backup(args, cfg):
+    from ..service import backup, db
+    from ..service.worker import Service
+    dest = backup.make(Service(cfg), db.connect(cfg.db_path), args.folder)
+    print(f"backed up to {dest}")
+    return 0
 
 
 def cmd_unlock(args, cfg):
@@ -146,7 +238,19 @@ def main(argv=None):
     worker.add_argument("--once", action="store_true",
                         help="sweep and check once, then exit")
     sub.add_parser("check-config", help="read and check the configuration")
-    sub.add_parser("audit-verify", help="check the audit log's hash chain")
+    sub.add_parser("audit-verify", help="check the audit log's hash chain "
+                   "against its anchors")
+    sub.add_parser("anchor", help="anchor the audit log now")
+    bk = sub.add_parser("backup", help="back up the service's own state")
+    bk.add_argument("folder", nargs="?", help="where (default: [backup] "
+                    "folder)")
+    fa = sub.add_parser("forgejo-audit",
+                        help="check Forgejo's settings against the checklist")
+    fa.add_argument("--token-file", help="a read-only token of an account "
+                    "that administers the repositories (default: "
+                    "[forgejo_audit] token_file)")
+    fa.add_argument("--email", action="store_true",
+                    help="also record the run and email the report to QA")
     unlock = sub.add_parser("unlock", help="end a signing lockout")
     unlock.add_argument("username", help="the person's Forgejo username")
     args = parser.parse_args(argv)
@@ -158,6 +262,9 @@ def main(argv=None):
         handler = {"serve": cmd_serve, "worker": cmd_worker,
                    "check-config": cmd_check_config,
                    "audit-verify": cmd_audit_verify,
+                   "anchor": cmd_anchor,
+                   "forgejo-audit": cmd_forgejo_audit,
+                   "backup": cmd_backup,
                    "unlock": cmd_unlock}[args.command]
         return handler(args, cfg)
     except config_mod.ConfigError as e:
