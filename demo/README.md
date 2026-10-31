@@ -1,6 +1,6 @@
 # The qms-signer demo
 
-Status: milestone M6.  People sign with the institution login: on the
+Status: milestone M7.  People sign with the institution login: on the
 signing page they tick the rows and click "Sign the ticked rows", then
 "Login (OIDC)" or "Login (SAML)", and Keycloak asks for their password
 again even though they are logged in.  The walkthrough, `DEMO.md`, comes in
@@ -23,8 +23,10 @@ to Forgejo through Keycloak, the demo's "institution login".
 | Mallory Grey | mallory | mallory-demo | Write access, no signing rights |
 
 Forgejo's site admin is `qms-admin` / `qms-admin-demo-1`, a local account
-used only by setup and the tamper scripts.  All passwords and secrets here
-and in `.env` are for the demo only.
+used only by setup and the tamper scripts.  `qms-auditor` administers
+obs-qms only, and its read-only token lets qms-signer check Forgejo's
+settings weekly.  All passwords and secrets here and in `.env` are for the
+demo only.
 
 **Wrong passwords at Keycloak.**  With institution login the password is
 typed at Keycloak, so qms-signer never sees a wrong one.  Keycloak handles
@@ -65,6 +67,19 @@ QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
 
 Four of them click through in Chromium; for those, install the browser
 extra and Chromium once (`README.md`, Tests), or they are skipped.
+
+The operations and audit tools run inside the `signer-web` container (from
+this folder; `qs` is just shorthand):
+
+```
+alias qs='docker compose exec signer-web qms-signer --config /state/config.toml'
+qs audit-verify                       # the audit log against its anchors
+qs forgejo-audit                      # Forgejo's settings
+qs audit-report --pr 1 -o /tmp/pack   # the audit pack for pull request #1
+docker compose cp signer-web:/tmp/pack ./pack
+qs export /tmp/archive                # an archive; see its VERIFY.md
+docker compose cp signer-web:/tmp/archive ./archive
+```
 
 ## Without Docker (native mode)
 

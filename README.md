@@ -5,11 +5,13 @@ is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
 plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
 (both one directory up).
 
-Status: milestones M1 to M6 and D1: the verifier, the checks of `main`,
-the demo infrastructure (`demo/README.md`), and the signing service with
-the institution login by OIDC or SAML and the "Forgejo password" method.
-What the institution's login system must do, and how each requirement is
-checked: `docs/login-system-requirements.md`.
+Status: milestones M1 to M7 and D1: the verifier, the checks of `main`,
+the demo infrastructure (`demo/README.md`), the signing service with the
+institution login by OIDC or SAML and the "Forgejo password" method, and
+the operations and audit tools.  What the institution's login system must
+do, and how each requirement is checked:
+`docs/login-system-requirements.md`.  Installing on a server:
+`deploy/README.md`.  Validating under SOP-004: `docs/validation/`.
 
 ## Setup
 
@@ -65,13 +67,18 @@ qms-signer itself never calls one.
 
 ```
 qms-signer serve [--bind ADDR] [--workers N]   the web app (gunicorn)
-qms-signer worker [--once]                     sweeps and checks
+qms-signer worker [--once]                     sweeps, checks, housekeeping
 qms-signer check-config                        read and check the config
-qms-signer audit-verify                        check the audit log chain
+qms-signer audit-verify                        the audit log against anchors
+qms-signer anchor                              anchor the audit log now
+qms-signer forgejo-audit [--token-file F]      check Forgejo's settings
+qms-signer audit-report --doc|--pr|... -o DIR  the audit pack
+qms-signer export FOLDER [--image FILE]        an archive of the QMS
+qms-signer backup [FOLDER]                     back up the service's state
 qms-signer unlock USERNAME                     end a signing lockout
 ```
 
-All three read `--config FILE`, `QMS_SIGNER_CONFIG`, or
+All of them read `--config FILE`, `QMS_SIGNER_CONFIG`, or
 `/etc/qms-signer/config.toml` (the demo's setup step writes one; the design
 plan describes the sections).  The worker checks every open pull request
 into the controlled branch: the `qms/signatures` status and, when the state
@@ -97,6 +104,17 @@ atomically, checks them with the verifier, and emails a receipt (copied to
 QA).  Every step is in the hash-chained audit log; five failed logins
 within 15 minutes, or a login by someone else, alert QA and security.
 `/enroll` shows a person the identity values QA needs for the registry.
+
+Housekeeping, which the worker does when its settings say it is due, each
+time emailing QA: anchoring the audit log's latest fingerprint in a signed,
+timestamped `audit/<date>` tag (`[audit]`, at most daily and only after
+new entries by default); checking Forgejo's settings against the design
+plan's checklist (`[forgejo_audit]`, weekly when it has a read-only token
+of an account that administers the repositories); and backing up the
+database, evidence and mirrors (`[backup]`, daily).  For audits:
+`audit-report` writes the audit pack (signatures with their login evidence
+checked again, the whole log's chain, the log extract), and `export` an
+archive that can be checked without qms-signer.
 
 ## Tests
 
