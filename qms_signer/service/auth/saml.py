@@ -50,6 +50,40 @@ RESPONSE_TAG = "{urn:oasis:names:tc:SAML:2.0:protocol}Response"
 UNVERIFIED = "The institution login's reply could not be verified."
 
 
+def make_client(sp_entity_id, acs_url, metadata, idp_entity_id,
+                xmlsec_binary=None, time_diff=LEEWAY_S):
+    """pysaml2 set up as this service, trusting the provider described by
+    `metadata`.  A large `time_diff` lets a stored Response be checked long
+    after it expired (the audit pack)."""
+    conf = {
+        "entityid": sp_entity_id,
+        "metadata": {"inline": [metadata]},
+        "allow_unknown_attributes": True,
+        "accepted_time_diff": time_diff,
+        "service": {"sp": {
+            "endpoints": {"assertion_consumer_service": [
+                (acs_url, BINDING_HTTP_POST)]},
+            "allow_unsolicited": False,
+            "authn_requests_signed": False,
+            "want_assertions_signed": True,
+            "want_response_signed": False,
+        }},
+    }
+    if xmlsec_binary:
+        conf["xmlsec_binary"] = xmlsec_binary
+    try:
+        client = Saml2Client(config=SPConfig().load(conf))
+    except Exception as e:  # pysaml2 has no single error type for this
+        raise AuthFailure("The institution login is misconfigured.",
+                          f"SAML metadata unusable: {e}",
+                          counts=False) from None
+    if idp_entity_id not in client.metadata.identity_providers():
+        raise AuthFailure("The institution login is misconfigured.",
+                          f"the SAML metadata does not describe "
+                          f"{idp_entity_id}", counts=False)
+    return client
+
+
 class Provider:
     """The identity provider's metadata, and pysaml2 set up as this
     service."""
@@ -84,34 +118,8 @@ class Provider:
         return self._client
 
     def _make_client(self, metadata):
-        conf = {
-            "entityid": self.cfg.sp_entity_id,
-            "metadata": {"inline": [metadata]},
-            "allow_unknown_attributes": True,
-            "accepted_time_diff": LEEWAY_S,
-            "service": {"sp": {
-                "endpoints": {"assertion_consumer_service": [
-                    (self.acs_url, BINDING_HTTP_POST)]},
-                "allow_unsolicited": False,
-                "authn_requests_signed": False,
-                "want_assertions_signed": True,
-                "want_response_signed": False,
-            }},
-        }
-        if self.cfg.xmlsec_binary:
-            conf["xmlsec_binary"] = self.cfg.xmlsec_binary
-        try:
-            client = Saml2Client(config=SPConfig().load(conf))
-        except Exception as e:  # pysaml2 has no single error type for this
-            raise AuthFailure("The institution login is misconfigured.",
-                              f"SAML metadata unusable: {e}",
-                              counts=False) from None
-        if self.cfg.idp_entity_id not in (
-                client.metadata.identity_providers()):
-            raise AuthFailure("The institution login is misconfigured.",
-                              f"the SAML metadata does not describe "
-                              f"{self.cfg.idp_entity_id}", counts=False)
-        return client
+        return make_client(self.cfg.sp_entity_id, self.acs_url, metadata,
+                           self.cfg.idp_entity_id, self.cfg.xmlsec_binary)
 
     def request_url(self, request_id):
         """Where to send the browser: a forced login, answering

@@ -7,6 +7,7 @@
     qms-signer anchor                              anchor the audit log now
     qms-signer forgejo-audit [--token-file F]      check Forgejo's settings
     qms-signer backup [FOLDER]                     back up the service's state
+    qms-signer audit-report --doc|--pr|... -o DIR  the audit pack
     qms-signer unlock USERNAME                     end a signing lockout
 
 The configuration file is --config FILE, or the file named by
@@ -205,6 +206,48 @@ def cmd_forgejo_audit(args, cfg):
     return 0 if report.ok else 1
 
 
+def _day(value, end=False):
+    from datetime import datetime, time, timezone
+    day = datetime.strptime(value, "%Y-%m-%d").date()
+    return datetime.combine(day, time.max if end else time.min,
+                            tzinfo=timezone.utc)
+
+
+def cmd_audit_report(args, cfg):
+    from ..service import audit_pack, db
+    from ..service.worker import Service
+    sel = audit_pack.Selection(
+        doc=args.doc, pull=args.pr, person=args.person,
+        since=_day(args.since) if args.since else None,
+        until=_day(args.until, end=True) if args.until else None)
+    if not sel.describe():
+        print("qms-signer: choose --doc, --pr, --person, --since or "
+              "--until", file=sys.stderr)
+        return 2
+    full = args.repo or (next(iter(cfg.repos)) if len(cfg.repos) == 1
+                         else None)
+    if full not in cfg.repos:
+        print("qms-signer: --repo must name one of: "
+              + ", ".join(cfg.repos), file=sys.stderr)
+        return 2
+    svc = Service(cfg)
+    conn = db.connect(cfg.db_path)
+    notes = []
+    anchors = _anchors(svc, notes)
+    pack = audit_pack.build(svc, conn, full, sel, anchors, notes)
+    paths = audit_pack.write(svc, pack, args.output)
+    bad = [s for s in pack.signatures if s.evidence[0] == "PROBLEM"]
+    print(f"{len(pack.signatures)} signatures, {len(pack.entries)} log "
+          f"entries; written to {paths[0].parent}")
+    for s in bad:
+        print(f"problem: {s.tag}: {s.evidence[1]}")
+    for p in pack.chain + pack.anchor_problems:
+        print(f"problem: {p}")
+    for n in pack.notes:
+        print(f"note: {n}")
+    return 1 if bad or pack.chain or pack.anchor_problems else 0
+
+
 def cmd_backup(args, cfg):
     from ..service import backup, db
     from ..service.worker import Service
@@ -241,6 +284,15 @@ def main(argv=None):
     sub.add_parser("audit-verify", help="check the audit log's hash chain "
                    "against its anchors")
     sub.add_parser("anchor", help="anchor the audit log now")
+    ar = sub.add_parser("audit-report", help="the audit pack for an "
+                        "auditor")
+    ar.add_argument("--repo", help="the repository (if several)")
+    ar.add_argument("--doc", help="a document ID")
+    ar.add_argument("--pr", type=int, help="a pull request number")
+    ar.add_argument("--person", help="a signer registry ID")
+    ar.add_argument("--since", help="YYYY-MM-DD")
+    ar.add_argument("--until", help="YYYY-MM-DD")
+    ar.add_argument("-o", "--output", required=True, help="the folder")
     bk = sub.add_parser("backup", help="back up the service's own state")
     bk.add_argument("folder", nargs="?", help="where (default: [backup] "
                     "folder)")
@@ -265,6 +317,7 @@ def main(argv=None):
                    "anchor": cmd_anchor,
                    "forgejo-audit": cmd_forgejo_audit,
                    "backup": cmd_backup,
+                   "audit-report": cmd_audit_report,
                    "unlock": cmd_unlock}[args.command]
         return handler(args, cfg)
     except config_mod.ConfigError as e:

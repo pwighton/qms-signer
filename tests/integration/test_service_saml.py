@@ -323,3 +323,15 @@ def test_enroll_shows_the_saml_values_for_the_registry(site):
     assert f"<code>{VALUE['alice']}</code>" in page
     assert (f'- {{method: saml, issuer: "{ISS}", attribute: {ATTRIBUTE}, '
             f'value: "{VALUE["alice"]}"}}') in page
+
+
+def test_the_stored_response_checks_out_in_the_audit_pack(site):
+    from qms_signer.service import audit_pack
+    h = site
+    sign_with(h)
+    pack = audit_pack.build(h.svc, h.svc.connect(), FULL,
+                            audit_pack.Selection(doc="SOP-002"), [])
+    [s] = pack.signatures
+    status, detail = s.evidence
+    assert status == "OK", detail
+    assert "Response signed by" in detail

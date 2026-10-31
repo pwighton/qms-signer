@@ -640,7 +640,8 @@ def _saml_result(intent, flow):
         svc.cfg.state_dir, "saml", saml.raw_xml(flow["response"]),
         idp_metadata=provider.metadata(), issuer=resp.issuer(),
         intent=intent.id, request_id=flow["id"],
-        metadata_url=cfg.idp_metadata_url)
+        metadata_url=cfg.idp_metadata_url, sp_entity_id=cfg.sp_entity_id,
+        acs_url=provider.acs_url)
     return auth_base.AuthResult("saml", subject, when,
                                 f"sha256:{hexdigest}")
 
