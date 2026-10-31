@@ -89,6 +89,9 @@ def _prune(folder, keep):
 
 
 def due(conn, settings, now):
+    """Whether a backup is due: `interval_days` after the last attempt,
+    successful or not, so a failure is retried (and reported) once per
+    interval, not at every check."""
     if settings.interval_days == 0:
         return False
     row = conn.execute("SELECT time FROM audit WHERE event = 'backup' "
@@ -106,10 +109,12 @@ def run_if_due(svc, conn):
         return make(svc, conn)
     except (OSError, sqlite3.Error) as e:
         log.error("backup failed: %s", e)
+        audit.append(conn, "backup", failed=str(e)[:300])
         try:
             svc.notifier.send(svc.cfg.notify.qa, "qms-signer: backup failed",
                               f"qms-signer could not make its backup: {e}\n\n"
-                              "It tries again at its next check.")
+                              "It tries again after [backup] interval_days; "
+                              "`qms-signer backup` makes one by hand.")
         except OSError as mail_error:
             log.error("backup failure email not sent: %s", mail_error)
         return None

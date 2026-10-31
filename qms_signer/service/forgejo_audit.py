@@ -278,4 +278,19 @@ def run_and_report(svc, conn, api=None):
 def run_if_due(svc, conn):
     if not due(conn, svc.cfg.forgejo_audit, datetime.now(timezone.utc)):
         return None
-    return run_and_report(svc, conn)
+    try:
+        return run_and_report(svc, conn)
+    except ForgejoError as e:
+        # Recorded as a run, so it is tried again after the interval.
+        log.error("Forgejo settings check failed: %s", e)
+        audit.append(conn, "forgejo.audit", failed=str(e)[:300])
+        try:
+            svc.notifier.send(svc.cfg.notify.qa, "qms-signer: Forgejo "
+                              "settings check could not run",
+                              f"The check could not read Forgejo: {e}\n\n"
+                              "It tries again after [forgejo_audit] "
+                              "interval_days; `qms-signer forgejo-audit` "
+                              "runs it by hand.")
+        except OSError as mail_error:
+            log.error("email not sent: %s", mail_error)
+        return None

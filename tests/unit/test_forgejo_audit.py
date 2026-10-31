@@ -163,3 +163,21 @@ def test_owners_hidden_from_the_account_are_checked_by_hand():
     data["/teams/1/members"] = ForgejoError("HTTP 403 Must be a team member")
     text = fa.run(CFG, StubApi(data)).text()
     assert "CHECK BY HAND  9. owners of inst (Forgejo shows them only" in text
+
+
+def test_a_check_that_cannot_reach_forgejo_is_reported_once(tmp_path):
+    from qms_signer.service import db
+    from qms_signer.service.config import ForgejoAudit
+    conn = db.connect(tmp_path / "db")
+    sent = []
+    cfg = SimpleNamespace(**vars(CFG), notify=SimpleNamespace(qa=["qa@x"]),
+                          forgejo_audit=ForgejoAudit(7, token="t"),
+                          forgejo_internal="http://127.0.0.1:9")
+    svc = SimpleNamespace(cfg=cfg,
+                          notifier=SimpleNamespace(send=lambda *a:
+                                                   sent.append(a)))
+    assert fa.run_if_due(svc, conn) is None
+    assert sent[0][1] == ("qms-signer: Forgejo settings check could not "
+                          "run")
+    assert fa.run_if_due(svc, conn) is None  # not again until next week
+    assert len(sent) == 1

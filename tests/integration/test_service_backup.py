@@ -66,6 +66,11 @@ def test_a_failed_backup_is_reported_to_qa(site, tmp_path):
     blocker = tmp_path / "not-a-folder"
     blocker.write_text("")
     h.cfg.backup = Backup(interval_days=1, folder=blocker)
-    assert backup.run_if_due(h.svc, h.svc.connect()) is None
+    conn = h.svc.connect()
+    assert backup.run_if_due(h.svc, conn) is None
     to, subject, body = h.sent[-1]
     assert subject == "qms-signer: backup failed"
+    # Not again at the next check: after the interval.
+    sent = len(h.sent)
+    assert backup.run_if_due(h.svc, conn) is None
+    assert len(h.sent) == sent
