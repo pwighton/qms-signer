@@ -17,7 +17,6 @@ usage or configuration errors.
 """
 
 import argparse
-import dataclasses
 import json
 import os
 import sys
@@ -37,17 +36,7 @@ class UsageError(QmsError):
     pass
 
 
-def _plain(obj):
-    if dataclasses.is_dataclass(obj):
-        return {f.name: _plain(getattr(obj, f.name))
-                for f in dataclasses.fields(obj)}
-    if isinstance(obj, datetime):
-        return obj.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    if isinstance(obj, (list, tuple)):
-        return [_plain(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _plain(v) for k, v in obj.items()}
-    return obj
+_plain = report.plain
 
 
 def _when(t):

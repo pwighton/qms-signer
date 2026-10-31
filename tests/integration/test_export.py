@@ -1,0 +1,139 @@
+"""The archive export (export.py): what goes in, that it checks out and a
+changed byte shows, that the archived verifier runs on a bare Python with
+nothing installed and reproduces the report, and that VERIFY.md's steps
+check a signature as written."""
+
+import io
+import json
+import re
+import subprocess
+import tarfile
+
+import pytest
+
+from qms_signer.service import export
+
+from tests.support.demo import FIXTURES, QM_001, SOP_002, controlled_text
+from tests.support.service import FULL
+
+PYTHON = "/usr/bin/python3"  # 3.12, run with -S: no installed packages
+REPO_DIR = FULL.replace("/", "__")
+
+
+@pytest.fixture
+def released(signing_harness):
+    """main holds SOP-002 and QM-001 (with its figure), signed and filled."""
+    h = signing_harness
+    figure = (FIXTURES / "obs-qms/media/qm-fig1.png").read_bytes()
+    h.demo.commit({SOP_002: controlled_text(SOP_002),
+                   QM_001: controlled_text(QM_001),
+                   "media/qm-fig1.png": figure}, "Release")
+    for path in (SOP_002, QM_001):
+        for pid, role in (("p-alice", "Author"), ("p-bob", "Approver"),
+                          ("p-carol", "QA Representative")):
+            h.demo.sign(path, pid, role)
+    h.demo.fill(SOP_002, QM_001)
+    h.publish_main()
+    h.push_tags()
+    return h
+
+
+@pytest.fixture
+def archive(released, tmp_path):
+    return export.make(released.svc, released.svc.connect(),
+                       tmp_path / "out")
+
+
+def test_what_the_archive_holds(archive):
+    files = {p.relative_to(archive).as_posix() for p in archive.rglob("*")
+             if p.is_file()}
+    repo = f"repos/{REPO_DIR}"
+    assert {f"{repo}/repo.bundle", f"{repo}/documents/{SOP_002}",
+            f"{repo}/documents/{QM_001}",
+            f"{repo}/documents/media/qm-fig1.png",
+            f"{repo}/documents/.qms/policy.yaml",
+            f"{repo}/signature-report.md", f"{repo}/signature-report.json",
+            f"{repo}/pins.toml", f"{repo}/allowed_signers",
+            f"{repo}/tsa-roots.pem", "audit/audit-log.jsonl",
+            "audit/chain-status.txt", "software/verifier/yaml/__init__.py",
+            "software/verifier/qms_signer/core/verify.py",
+            "software/verifier/qms_signer/cli/verify_main.py",
+            "README.md", "VERIFY.md", "MANIFEST.sha256",
+            "MANIFEST.tsr"} <= files
+    # The verifier only: not the web service, nor PyYAML's compiled part.
+    assert not any("service" in f or f.endswith(".so") for f in files
+                   if f.startswith("software/"))
+    assert "no container image was included" in (
+        archive / "README.md").read_text()
+    # The released file, not a rendering of it.
+    released_text = (archive / f"{repo}/documents/{SOP_002}").read_text()
+    assert "| Approver | Bob Jones | Signed electronically" in released_text
+
+
+def test_the_archive_checks_out_and_a_changed_byte_shows(archive):
+    roots = (archive / f"repos/{REPO_DIR}/tsa-roots.pem").read_bytes()
+    assert export.check(archive, roots) == []
+    subprocess.run(["git", "bundle", "verify", "--quiet",
+                    str(archive / f"repos/{REPO_DIR}/repo.bundle")],
+                   check=True)
+    doc = archive / f"repos/{REPO_DIR}/documents/{SOP_002}"
+    data = bytearray(doc.read_bytes())
+    data[100] ^= 1
+    doc.write_bytes(bytes(data))
+    assert export.check(archive, roots) == [
+        f"repos/{REPO_DIR}/documents/{SOP_002} has changed"]
+
+
+def test_the_archived_verifier_runs_without_installing_anything(archive,
+                                                                 tmp_path):
+    clone = tmp_path / "repo.git"
+    subprocess.run(["git", "clone", "-q", "--mirror",
+                    str(archive / f"repos/{REPO_DIR}/repo.bundle"),
+                    str(clone)], check=True)
+    run = subprocess.run(
+        [PYTHON, "-S", "-m", "qms_signer.cli.verify_main", "--repo",
+         str(clone), "--pins", str(archive / f"repos/{REPO_DIR}/pins.toml"),
+         "--json", "report", "main", "--history"],
+        env={"PATH": "/usr/bin:/bin",
+             "PYTHONPATH": str(archive / "software/verifier")},
+        cwd=tmp_path, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    now = json.loads(run.stdout)
+    then = json.loads((archive / f"repos/{REPO_DIR}/signature-report.json")
+                      .read_text())
+    assert now["commit"] == then["commit"]
+    assert now["documents"] == then["documents"]
+    assert [d["complete"] for d in now["documents"]] == [True, True]
+
+
+def test_verify_md_checks_a_signature_step_by_step(archive):
+    text = (archive / "VERIFY.md").read_text()
+    by_hand = text.split("## By hand", 1)[1]
+    script = "set -e\n" + "\n".join(re.findall(r"```sh\n(.*?)```", by_hand,
+                                               re.S))
+    run = subprocess.run(["bash", "-c", script], cwd=archive,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    out = run.stdout + run.stderr
+    assert "Verification: OK" in out
+    assert 'Good "git" signature for qms-signing-service' in out
+    digest, content = re.findall(r"^([0-9a-f]{64})", out, re.M)[:2]
+    assert digest == content  # the blob's SHA-256 is Content-SHA256
+    assert "people:" in out  # the registry version the record names
+
+
+def test_a_container_image_can_be_included(released, tmp_path):
+    image = tmp_path / "qms-signer-image.tar"
+    manifest = json.dumps([{"Config": "blobs/sha256/" + "ab" * 32,
+                            "RepoTags": ["qms-signer:0.1.0"]}]).encode()
+    with tarfile.open(image, "w") as tar:
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+    out = export.make(released.svc, released.svc.connect(),
+                      tmp_path / "out", image=image)
+    assert (out / "software/qms-signer-image.tar").is_file()
+    assert f"`qms-signer:0.1.0` (sha256:{'ab' * 32})" in (
+        out / "README.md").read_text()
+    assert "docker load -i software/qms-signer-image.tar" in (
+        out / "VERIFY.md").read_text()

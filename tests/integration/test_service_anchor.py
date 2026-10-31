@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from qms_signer.cli.signer_main import _anchors
 from qms_signer.service import anchor, audit
 from qms_signer.service.config import AuditAnchor
 
@@ -61,7 +60,7 @@ def test_an_anchor_is_pushed_signed_timestamped_and_emailed(site):
     assert subject == f"qms-signer: audit log anchored ({TODAY})"
     assert f"Fingerprint: {data['hash']}" in body
     # It checks out: the token, the service's signature, the fingerprint.
-    anchors = _anchors(h.svc)
+    anchors = anchor.collect(h.svc)
     assert [(a.tag, a.entry, a.problems) for a in anchors] == [
         (name, 2, [])]
     assert anchor.check(h.conn, anchors) == []
@@ -90,7 +89,7 @@ def test_a_rewritten_log_no_longer_matches_its_anchor(site):
                                         prev, digest, row["id"]))
         prev = digest
     assert audit.verify(h.conn)[0] == []  # the chain alone looks fine
-    problems = anchor.check(h.conn, _anchors(h.svc))
+    problems = anchor.check(h.conn, anchor.collect(h.svc))
     assert problems == [f"audit/{TODAY}: entry 3 no longer matches the "
                         "anchored fingerprint"]
 

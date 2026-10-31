@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 from .. import __version__
 from ..core import sshsig, tsa
-from ..core.errors import FormatError, ToolError
+from ..core.errors import FormatError, QmsError, ToolError
 from ..core.tagformat import (build_tag_payload, format_time,
                               format_token_message, parse_tag_object,
                               parse_time, parse_token_message)
@@ -240,3 +240,36 @@ def since_latest(conn, anchors):
     count = conn.execute("SELECT COUNT(*) FROM audit WHERE id > ?",
                          (newest.entry,)).fetchone()[0]
     return newest, count
+
+
+def collect(svc, notes=None):
+    """Every `audit/` tag, read once even if several repositories hold it,
+    with problems if they disagree.  Fetched from Forgejo first; if it
+    cannot be reached, the service's own copies are used, with a note."""
+    from .forgejo import ForgejoError
+    from .reconcile import load_trusted
+    notes = [] if notes is None else notes
+    found = {}
+    for full, mirror in svc.mirrors.items():
+        with mirror.lock():
+            try:
+                mirror.fetch_branch()
+                mirror.sync_tags()
+            except (ToolError, ForgejoError) as e:
+                notes.append(f"{full}: Forgejo could not be reached, so the "
+                             f"anchors in the service's copy were used "
+                             f"({str(e)[:200]})")
+            if not (mirror.path / "HEAD").exists() or not mirror.repo.ref(
+                    mirror.branch_ref):
+                continue  # no copy yet, so no anchors to read
+            trust, config, errors = load_trusted(
+                mirror.repo, mirror.branch_ref, mirror.cfg.pins)
+            if config is None:
+                raise QmsError(f"{full}: " + "; ".join(errors))
+            for ref in mirror.repo.for_each_ref(PREFIX):
+                a = read(mirror.repo, ref.name,
+                         config.allowed_signers, config.tsa_roots)
+                seen = found.setdefault(a.tag, a)
+                if (seen.entry, seen.hash) != (a.entry, a.hash):
+                    seen.problems.append(f"differs in {full}")
+    return list(found.values())

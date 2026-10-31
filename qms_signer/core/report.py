@@ -7,6 +7,7 @@ records is escaped, so it cannot change the report's layout or inject HTML
 when the report is converted.
 """
 
+import dataclasses
 import re
 from datetime import datetime, timezone
 
@@ -14,6 +15,20 @@ from .. import __version__
 
 _ESCAPE = re.compile(r"([\\`*_\[\]<>|#])")
 _RESULT = {"pass": "pass", "fail": "**FAIL**", "not checked": "not checked"}
+
+
+def plain(obj):
+    """Results as plain JSON-ready values (the `--json` output)."""
+    if dataclasses.is_dataclass(obj):
+        return {f.name: plain(getattr(obj, f.name))
+                for f in dataclasses.fields(obj)}
+    if isinstance(obj, datetime):
+        return obj.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(obj, (list, tuple)):
+        return [plain(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: plain(v) for k, v in obj.items()}
+    return obj
 
 
 def md(text):

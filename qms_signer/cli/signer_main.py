@@ -8,6 +8,7 @@
     qms-signer forgejo-audit [--token-file F]      check Forgejo's settings
     qms-signer backup [FOLDER]                     back up the service's state
     qms-signer audit-report --doc|--pr|... -o DIR  the audit pack
+    qms-signer export FOLDER [--image FILE]        an archive of the QMS
     qms-signer unlock USERNAME                     end a signing lockout
 
 The configuration file is --config FILE, or the file named by
@@ -24,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from ..core.errors import QmsError, ToolError
+from ..core.errors import QmsError
 from ..service import config as config_mod
 
 DEFAULT_CONFIG = "/etc/qms-signer/config.toml"
@@ -114,47 +115,13 @@ def _check_saml(cfg):
     return True
 
 
-def _anchors(svc, notes=None):
-    """Every `audit/` tag, read once even if several repositories hold it,
-    with problems if they disagree.  Fetched from Forgejo first; if it
-    cannot be reached, the service's own copies are used, with a note."""
-    from ..service import anchor
-    from ..service.forgejo import ForgejoError
-    from ..service.reconcile import load_trusted
-    notes = [] if notes is None else notes
-    found = {}
-    for full, mirror in svc.mirrors.items():
-        with mirror.lock():
-            try:
-                mirror.fetch_branch()
-                mirror.sync_tags()
-            except (ToolError, ForgejoError) as e:
-                notes.append(f"{full}: Forgejo could not be reached, so the "
-                             f"anchors in the service's copy were used "
-                             f"({str(e)[:200]})")
-            if not (mirror.path / "HEAD").exists() or not mirror.repo.ref(
-                    mirror.branch_ref):
-                continue  # no copy yet, so no anchors to read
-            trust, config, errors = load_trusted(
-                mirror.repo, mirror.branch_ref, mirror.cfg.pins)
-            if config is None:
-                raise QmsError(f"{full}: " + "; ".join(errors))
-            for ref in mirror.repo.for_each_ref(anchor.PREFIX):
-                a = anchor.read(mirror.repo, ref.name,
-                                config.allowed_signers, config.tsa_roots)
-                seen = found.setdefault(a.tag, a)
-                if (seen.entry, seen.hash) != (a.entry, a.hash):
-                    seen.problems.append(f"differs in {full}")
-    return list(found.values())
-
-
 def cmd_audit_verify(args, cfg):
     from ..service import anchor, audit, db
     from ..service.worker import Service
     conn = db.connect(cfg.db_path)
     problems, count, last = audit.verify(conn)
     notes = []
-    anchors = _anchors(Service(cfg), notes)
+    anchors = anchor.collect(Service(cfg), notes)
     problems += anchor.check(conn, anchors)
     for p in problems:
         print(f"problem: {p}")
@@ -214,7 +181,7 @@ def _day(value, end=False):
 
 
 def cmd_audit_report(args, cfg):
-    from ..service import audit_pack, db
+    from ..service import anchor, audit_pack, db
     from ..service.worker import Service
     sel = audit_pack.Selection(
         doc=args.doc, pull=args.pr, person=args.person,
@@ -233,7 +200,7 @@ def cmd_audit_report(args, cfg):
     svc = Service(cfg)
     conn = db.connect(cfg.db_path)
     notes = []
-    anchors = _anchors(svc, notes)
+    anchors = anchor.collect(svc, notes)
     pack = audit_pack.build(svc, conn, full, sel, anchors, notes)
     paths = audit_pack.write(svc, pack, args.output)
     bad = [s for s in pack.signatures if s.evidence[0] == "PROBLEM"]
@@ -246,6 +213,21 @@ def cmd_audit_report(args, cfg):
     for n in pack.notes:
         print(f"note: {n}")
     return 1 if bad or pack.chain or pack.anchor_problems else 0
+
+
+def cmd_export(args, cfg):
+    from ..service import db, export
+    from ..service.worker import Service
+    try:
+        out = export.make(Service(cfg), db.connect(cfg.db_path),
+                          args.folder, image=args.image)
+    except export.ExportError as e:
+        print(f"qms-signer: {e}", file=sys.stderr)
+        return 1
+    print(f"archive written to {out}")
+    if not args.image:
+        print("note: no container image included (--image)")
+    return 0
 
 
 def cmd_backup(args, cfg):
@@ -293,6 +275,10 @@ def main(argv=None):
     ar.add_argument("--since", help="YYYY-MM-DD")
     ar.add_argument("--until", help="YYYY-MM-DD")
     ar.add_argument("-o", "--output", required=True, help="the folder")
+    ex = sub.add_parser("export", help="write an archive of the QMS")
+    ex.add_argument("folder", help="where to write it")
+    ex.add_argument("--image", help="a saved container image to include "
+                    "(docker save qms-signer:<version> -o FILE)")
     bk = sub.add_parser("backup", help="back up the service's own state")
     bk.add_argument("folder", nargs="?", help="where (default: [backup] "
                     "folder)")
@@ -318,6 +304,7 @@ def main(argv=None):
                    "forgejo-audit": cmd_forgejo_audit,
                    "backup": cmd_backup,
                    "audit-report": cmd_audit_report,
+                   "export": cmd_export,
                    "unlock": cmd_unlock}[args.command]
         return handler(args, cfg)
     except config_mod.ConfigError as e:
