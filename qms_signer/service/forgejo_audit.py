@@ -165,11 +165,16 @@ def _repository(api, cfg, rc, report):
 def _organization(api, orgs, report):
     section = "Organization and server"
     for org in sorted(orgs):
-        teams = api.pages(f"/orgs/{org}/teams")
-        owners = next((t for t in teams if t.get("permission") == "owner"),
-                      None)
-        names = ([m["login"] for m in api.pages(
-            f"/teams/{owners['id']}/members")] if owners else [])
+        try:
+            teams = api.pages(f"/orgs/{org}/teams")
+            owners = next((t for t in teams
+                           if t.get("permission") == "owner"), None)
+            names = [m["login"] for m in api.pages(
+                f"/teams/{owners['id']}/members")] if owners else []
+        except ForgejoError:
+            report.add(section, BY_HAND, f"9. owners of {org} (Forgejo shows "
+                       "them only to members of the Owners team)")
+            continue
         report.add(section, INFO, f"9. owners of {org}: "
                    f"{', '.join(names) or 'none visible'}")
     me = api.api("GET", "/user")

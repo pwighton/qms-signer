@@ -156,3 +156,10 @@ def test_the_weekly_run_records_and_emails_the_report(tmp_path):
     assert (entry["event"], entry["data"]["problems"]) == ("forgejo.audit", 0)
     assert not fa.due(conn, weekly, now + timedelta(days=6))
     assert fa.due(conn, weekly, now + timedelta(days=7, minutes=1))
+
+
+def test_owners_hidden_from_the_account_are_checked_by_hand():
+    data = copy.deepcopy(GOOD)
+    data["/teams/1/members"] = ForgejoError("HTTP 403 Must be a team member")
+    text = fa.run(CFG, StubApi(data)).text()
+    assert "CHECK BY HAND  9. owners of inst (Forgejo shows them only" in text

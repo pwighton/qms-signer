@@ -40,7 +40,8 @@ def test_alice_logs_in_through_keycloak_and_sees_the_first_release():
              os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo-1"))
     users = httpx.get(f"{FORGEJO}/api/v1/admin/users", auth=admin).json()
     assert sorted(u["login"] for u in users) == [
-        "alice", "bob", "carol", "dave", "mallory", "qms-admin", "qms-bot"]
+        "alice", "bob", "carol", "dave", "mallory", "qms-admin",
+        "qms-auditor", "qms-bot"]
 
 
 def test_the_first_release_pull_request():

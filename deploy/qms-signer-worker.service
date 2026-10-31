@@ -1,0 +1,24 @@
+# qms-signer's worker: webhook jobs, the pull request sweep, the checks of
+# main and of the signature tags, and housekeeping (the audit-log anchor,
+# the Forgejo settings check, backups).  Exactly one per installation.
+[Unit]
+Description=qms-signer worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=qms-signer
+Group=qms-signer
+Environment=QMS_SIGNER_CONFIG=/etc/qms-signer/config.toml
+ExecStart=/opt/qms-signer/venv/bin/qms-signer worker
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The state folder, and the backup folder if [backup] folder is elsewhere.
+ReadWritePaths=/var/lib/qms-signer
+
+[Install]
+WantedBy=multi-user.target

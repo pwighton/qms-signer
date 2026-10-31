@@ -34,6 +34,9 @@ PEOPLE = [
 ]
 
 BOT = "qms-bot"
+# Reads Forgejo's settings for the weekly check (forgejo-audit): an admin
+# of the QMS repository only, with a read-only token.
+AUDITOR = "qms-auditor"
 ORG = "demo-institute"
 REPO = "obs-qms"
 # Teams with write access.  Only qa may merge (the merge allowlist).

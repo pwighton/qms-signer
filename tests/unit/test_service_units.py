@@ -312,3 +312,20 @@ def test_audit_verify_and_unlock_commands(tmp_path, capsys):
     conn.execute("UPDATE audit SET event = 'lockout' WHERE id = 1")
     assert main(["--config", str(path), "audit-verify"]) == 1
     assert "entry 1 has been changed" in capsys.readouterr().out
+
+
+def test_the_example_configuration_is_valid(tmp_path):
+    from pathlib import Path
+    example = Path(__file__).parents[2] / "deploy/config.example.toml"
+    text = example.read_text().replace("/etc/qms-signer/", f"{tmp_path}/")
+    for name in ("secret-key", "forgejo-bot-token", "webhook-secret",
+                 "forgejo-oauth2-secret", "oidc-client-secret",
+                 "forgejo-audit-token"):
+        (tmp_path / name).write_text("value\n")
+    cfg = config_mod.parse(text)
+    assert cfg.auth.enabled == ["oidc"] and cfg.auth.oidc.client_id
+    assert (cfg.anchor.interval_days, cfg.anchor.only_with_activity) == (
+        1, True)
+    assert (cfg.forgejo_audit.interval_days, cfg.forgejo_audit.token) == (
+        7, "value")
+    assert (cfg.backup.interval_days, cfg.backup.keep) == (1, 14)

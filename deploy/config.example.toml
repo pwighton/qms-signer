@@ -1,0 +1,90 @@
+# qms-signer's configuration: /etc/qms-signer/config.toml.  Secrets are in
+# separate files, readable only by the qms-signer user, so this file can be
+# shown and reviewed.  Replace every example.edu value.
+
+[service]
+base_url = "https://signer.example.edu"
+state_dir = "/var/lib/qms-signer"            # database, mirrors, evidence
+secret_key_file = "/etc/qms-signer/secret-key"
+session_minutes = 30
+
+[forgejo]
+url = "https://forge.example.edu"            # as browsers see it
+internal_url = "https://forge.example.edu"   # as qms-signer reaches it
+bot_user = "qms-bot"
+token_file = "/etc/qms-signer/forgejo-bot-token"
+webhook_secret_file = "/etc/qms-signer/webhook-secret"
+oauth2_client_id = "00000000-0000-0000-0000-000000000000"
+oauth2_client_secret_file = "/etc/qms-signer/forgejo-oauth2-secret"
+
+# One block per repository qms-signer looks after.  The genesis pins come
+# from `qms-verify trust --init` and the signed genesis record (design
+# plan, Rollout Phase 4).
+[[repo]]
+full_name = "institute/qms"
+branch = "main"
+genesis_commit = "0000000000000000000000000000000000000000"
+
+[repo.genesis_blobs]
+".qms/policy.yaml" = "0000000000000000000000000000000000000000"
+".qms/signers.yaml" = "0000000000000000000000000000000000000000"
+".qms/allowed_signers" = "0000000000000000000000000000000000000000"
+".qms/tsa-roots.pem" = "0000000000000000000000000000000000000000"
+
+[signing]
+key_file = "/etc/qms-signer/service-key"      # its .pub alongside
+principal = "qms-signing-service"
+tagger = "qms-signer <qms-signer@example.edu>"
+
+[tsa]
+urls = ["https://tsa.example.edu/tsr"]       # tried in turn
+
+[auth]
+enabled = ["oidc"]                           # oidc, saml, forgejo
+intent_ttl_s = 600
+max_auth_age_s = 120
+auth_skew_s = 60
+max_failures = 5
+failure_window_s = 900
+lockout_s = 1800
+
+[auth.oidc]
+issuer = "https://login.example.edu/realms/institute"
+client_id = "qms-signer"
+client_secret_file = "/etc/qms-signer/oidc-client-secret"
+# require_amr_any = ["otp", "mfa"]           # if signing needs two-factor
+
+# [auth.saml]                                # if "saml" is enabled
+# sp_entity_id = "https://signer.example.edu/auth/saml/metadata"
+# idp_entity_id = "https://login.example.edu/idp"
+# idp_metadata_url = "https://login.example.edu/idp/metadata"
+# subject_attribute = "employeeUniqueId"     # else the persistent NameID
+# require_authn_context = ["https://refeds.org/profile/mfa"]
+
+# [auth.forgejo]                             # if "forgejo" is enabled
+# allowed_source_ids = [0]
+
+[notify]
+smtp_host = "smtp.example.edu"
+smtp_port = 25
+from = "qms-signer@example.edu"
+qa = ["qa@example.edu"]
+security = ["security@example.edu"]
+
+[timing]
+pr_sweep_s = 120
+main_check_s = 900
+
+# WI-003 says how to choose these.
+[audit]
+anchor_interval_days = 1
+anchor_only_with_activity = true
+
+[forgejo_audit]
+interval_days = 7                            # 0: only by hand
+token_file = "/etc/qms-signer/forgejo-audit-token"
+
+[backup]
+interval_days = 1
+folder = "/var/lib/qms-signer/backups"       # copied off the server
+keep = 14

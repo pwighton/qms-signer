@@ -27,7 +27,7 @@ from qms_signer.core.trust import pins_at
 
 from .forgejo import Forgejo
 from .obsqms import release_files
-from .people import BOT, ORG, PEOPLE, REPO, TEAMS
+from .people import AUDITOR, BOT, ORG, PEOPLE, REPO, TEAMS
 
 QMS_FILES = (".qms/policy.yaml", ".qms/signers.yaml", ".qms/allowed_signers",
              ".qms/tsa-roots.pem")
@@ -158,6 +158,19 @@ def create_people(api, s):
         auth=bot_auth)["sha1"]
     write_secret(s.state / "forgejo-bot-token", token + "\n")
     log("created the bot's token")
+    auditor_password = secrets.token_urlsafe(24)
+    ids[AUDITOR] = ensure_user(api, AUDITOR, f"{AUDITOR}@demo.localhost",
+                               "Forgejo settings check",
+                               password=auditor_password)
+    auditor_auth = api.basic(AUDITOR, auditor_password)
+    api.call("DELETE", f"/users/{AUDITOR}/tokens/forgejo-audit",
+             auth=auditor_auth, allow=(404,))
+    token = api.call("POST", f"/users/{AUDITOR}/tokens", {
+        "name": "forgejo-audit",
+        "scopes": ["read:repository", "read:organization", "read:user"]},
+        auth=auditor_auth)["sha1"]
+    write_secret(s.state / "forgejo-audit-token", token + "\n")
+    log("created the settings check's read-only token")
     return ids
 
 
@@ -179,8 +192,16 @@ def create_org(api):
                 "units": ["repo.code", "repo.pulls", "repo.issues"]})["id"]
         for member in members:
             api.call("PUT", f"/teams/{existing[team]}/members/{member}")
+    if "auditors" not in existing:
+        existing["auditors"] = api.call("POST", f"/orgs/{ORG}/teams", {
+            "name": "auditors", "permission": "admin",
+            "includes_all_repositories": False,
+            "units": ["repo.code", "repo.pulls", "repo.issues"]})["id"]
+    api.call("PUT", f"/teams/{existing['auditors']}/repos/{ORG}/{REPO}")
+    api.call("PUT", f"/teams/{existing['auditors']}/members/{AUDITOR}")
     log("teams: " + ", ".join(f"{t} ({', '.join(m)})"
-                              for t, m in TEAMS.items()))
+                              for t, m in TEAMS.items())
+        + f", auditors ({AUDITOR}, admin of {REPO} only)")
 
 
 # --- the repository ---------------------------------------------------------
@@ -434,6 +455,19 @@ security = ["security@demo.localhost"]
 [timing]
 pr_sweep_s = {s.pr_sweep_s}
 main_check_s = {s.main_check_s}
+
+[audit]
+anchor_interval_days = 1
+anchor_only_with_activity = true
+
+[forgejo_audit]
+interval_days = 7
+token_file = "{state}/forgejo-audit-token"
+
+[backup]
+interval_days = 1
+folder = "{state}/backups"
+keep = 14
 """
     (s.state / "config.toml").write_text(config)
     if not (s.state / "secret-key").exists():

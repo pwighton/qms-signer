@@ -1,0 +1,21 @@
+# qms-signer's web app: gunicorn on localhost, behind nginx (nginx-site.conf).
+[Unit]
+Description=qms-signer web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=qms-signer
+Group=qms-signer
+Environment=QMS_SIGNER_CONFIG=/etc/qms-signer/config.toml
+ExecStart=/opt/qms-signer/venv/bin/qms-signer serve --bind 127.0.0.1:8000 --workers 2
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/qms-signer
+
+[Install]
+WantedBy=multi-user.target

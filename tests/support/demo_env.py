@@ -7,6 +7,8 @@ expects QMS_DEMO_PINS to name a copy of the genesis pins.
 """
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,3 +48,29 @@ def pins_path():
                                     ROOT / "demo/native/state"))
         return state / "signer/pins.toml"
     return Path(os.environ["QMS_DEMO_PINS"])
+
+
+def signer_cli(*args, fetch=None, local=None):
+    """Runs `qms-signer` where the demo's service runs: here in native
+    mode, in the signer-web container with compose.  `fetch` names a path
+    the command wrote (in the container, for compose) to copy to `local`.
+    Returns the CompletedProcess."""
+    if MODE == "native":
+        config = os.environ.get("QMS_SIGNER_CONFIG",
+                                ROOT / "demo/native/state/signer/config.toml")
+        run = subprocess.run([sys.executable, "-m",
+                              "qms_signer.cli.signer_main", "--config",
+                              str(config), *args], capture_output=True,
+                             text=True, cwd=ROOT)
+        if fetch:
+            subprocess.run(["cp", "-r", fetch, str(local)], check=True)
+        return run
+    compose = ["docker", "compose", "-f",
+               str(ROOT / "demo/docker-compose.yml")]
+    run = subprocess.run([*compose, "exec", "-T", "signer-web", "qms-signer",
+                          "--config", "/state/config.toml", *args],
+                         capture_output=True, text=True)
+    if fetch:
+        subprocess.run([*compose, "cp", f"signer-web:{fetch}", str(local)],
+                       check=True)
+    return run

@@ -86,8 +86,37 @@ def cmd_check_config(args, cfg):
             ok = False
     if cfg.auth.saml:
         ok = _check_saml(cfg) and ok
+    ok = _check_housekeeping(cfg) and ok
     print("ok" if ok else "problems found")
     return 0 if ok else 1
+
+
+def _check_housekeeping(cfg):
+    a, fa, b = cfg.anchor, cfg.forgejo_audit, cfg.backup
+    print("audit-log anchor: " + (
+        "off (anchor_interval_days = 0)" if a.interval_days == 0 else
+        f"at most every {a.interval_days} days"
+        + (", only when the log has new entries" if a.only_with_activity
+           else "")))
+    print("Forgejo settings check: " + (
+        "by hand only" if fa.interval_days == 0 or not fa.token else
+        f"every {fa.interval_days} days")
+        + ("" if fa.token or fa.interval_days == 0 else
+           " (no [forgejo_audit] token_file)"))
+    folder = cfg.backup_folder
+    if b.interval_days == 0:
+        print("backups: off (interval_days = 0)")
+        return True
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        writable = os.access(folder, os.W_OK)
+    except OSError:
+        writable = False
+    print(f"backups: every {b.interval_days} days into {folder}, keeping "
+          f"{b.keep}" + ("" if writable else " (NOT writable)"))
+    if not writable:
+        print(f"problem: the backup folder {folder} cannot be written")
+    return writable
 
 
 def _check_saml(cfg):
