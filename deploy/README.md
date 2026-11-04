@@ -126,7 +126,7 @@ with the Python packages it needs, in a virtual environment at
    the installation record:
    ```
    sudo git clone --branch v0.1.0 \
-       https://github.com/pwighton/qms-singer.git /opt/qms-signer/src
+       https://github.com/pwighton/qms-signer.git /opt/qms-signer/src
    sudo git -C /opt/qms-signer/src rev-parse HEAD
    ```
 2. Make the virtual environment and give it pip 26 or later, which the
