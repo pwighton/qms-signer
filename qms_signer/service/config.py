@@ -205,9 +205,12 @@ def _secret(table, key, section):
 
 
 def _repos(doc):
-    entries = doc.get("repo")
-    if not isinstance(entries, list) or not entries:
-        raise ConfigError("the configuration needs at least one [[repo]]")
+    """The repositories qms-signer looks after.  None at first: until the
+    genesis record is signed, the service only enrols signers (design
+    plan, Rollout Phases 3 and 4)."""
+    entries = doc.get("repo", [])
+    if not isinstance(entries, list):
+        raise ConfigError("[[repo]] must be a list of tables")
     repos = {}
     for entry in entries:
         full = _str(entry, "full_name", "repo")

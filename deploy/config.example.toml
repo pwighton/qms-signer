@@ -17,19 +17,20 @@ webhook_secret_file = "/etc/qms-signer/webhook-secret"
 oauth2_client_id = "00000000-0000-0000-0000-000000000000"
 oauth2_client_secret_file = "/etc/qms-signer/forgejo-oauth2-secret"
 
-# One block per repository qms-signer looks after.  The genesis pins come
-# from `qms-verify trust --init` and the signed genesis record (design
-# plan, Rollout Phase 4).
-[[repo]]
-full_name = "institute/qms"
-branch = "main"
-genesis_commit = "0000000000000000000000000000000000000000"
-
-[repo.genesis_blobs]
-".qms/policy.yaml" = "0000000000000000000000000000000000000000"
-".qms/signers.yaml" = "0000000000000000000000000000000000000000"
-".qms/allowed_signers" = "0000000000000000000000000000000000000000"
-".qms/tsa-roots.pem" = "0000000000000000000000000000000000000000"
+# One block per repository qms-signer looks after.  Leave them out at
+# first: with none, qms-signer only enrols signers.  Add a block once the
+# repository's genesis record is signed, with the pins from
+# `qms-verify trust --init` (design plan, Rollout Phase 4), then restart.
+# [[repo]]
+# full_name = "institute/qms"
+# branch = "main"
+# genesis_commit = "0000000000000000000000000000000000000000"
+#
+# [repo.genesis_blobs]
+# ".qms/policy.yaml" = "0000000000000000000000000000000000000000"
+# ".qms/signers.yaml" = "0000000000000000000000000000000000000000"
+# ".qms/allowed_signers" = "0000000000000000000000000000000000000000"
+# ".qms/tsa-roots.pem" = "0000000000000000000000000000000000000000"
 
 [signing]
 key_file = "/etc/qms-signer/service-key"      # its .pub alongside

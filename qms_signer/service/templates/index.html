@@ -3,7 +3,11 @@
 <h1>qms-signer</h1>
 <p>Electronic signatures for controlled documents.  To sign, follow a Sign
 link in a pull request's qms-signer comment in Forgejo.</p>
-{% if user %}
+{% if not cfg.repos %}
+<p>qms-signer does not look after any repository yet, so nothing can be
+signed.  To enrol as a signer, go to the
+<a href="{{ url_for('enroll') }}">enrolment page</a>.</p>
+{% elif user %}
   {% if repos %}
   <p>Repositories you can read:</p>
   <ul>

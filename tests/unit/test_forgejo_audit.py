@@ -158,6 +158,17 @@ def test_the_weekly_run_records_and_emails_the_report(tmp_path):
     assert fa.due(conn, weekly, now + timedelta(days=7, minutes=1))
 
 
+def test_with_no_repositories_yet_it_runs_only_by_hand(tmp_path):
+    from qms_signer.service import db
+    from qms_signer.service.config import ForgejoAudit
+    cfg = SimpleNamespace(**{**vars(CFG), "repos": {}},
+                          forgejo_audit=ForgejoAudit(7, token="t"))
+    text = fa.run(cfg, StubApi(GOOD)).text()
+    assert "none configured yet (enrolment only)" in text
+    svc = SimpleNamespace(cfg=cfg)
+    assert fa.run_if_due(svc, db.connect(tmp_path / "db")) is None
+
+
 def test_owners_hidden_from_the_account_are_checked_by_hand():
     data = copy.deepcopy(GOOD)
     data["/teams/1/members"] = ForgejoError("HTTP 403 Must be a team member")

@@ -221,6 +221,9 @@ def run(cfg, api, now=None):
     report = Report(now or datetime.now(timezone.utc))
     report.version = (api.api("GET", "/version") or {}).get("version", "?")
     orgs = set()
+    if not cfg.repos:
+        report.add("Repositories", INFO, "none configured yet (enrolment "
+                   "only)")
     for rc in cfg.repos.values():
         orgs.add(rc.full_name.split("/")[0])
         _repository(api, cfg, rc, report)
@@ -276,7 +279,10 @@ def run_and_report(svc, conn, api=None):
 
 
 def run_if_due(svc, conn):
-    if not due(conn, svc.cfg.forgejo_audit, datetime.now(timezone.utc)):
+    # With no repositories yet there is nothing to check on a schedule;
+    # `qms-signer forgejo-audit` still runs by hand.
+    if not svc.cfg.repos or not due(conn, svc.cfg.forgejo_audit,
+                                    datetime.now(timezone.utc)):
         return None
     try:
         return run_and_report(svc, conn)

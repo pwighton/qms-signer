@@ -228,6 +228,8 @@ class Worker:
         next_sweep = next_branch = 0.0
         log.info("worker started: sweep every %s s, branch check every %s s",
                  self.cfg.pr_sweep_s, self.cfg.main_check_s)
+        if not self.svc.mirrors:
+            log.info("no repositories configured yet: enrolment only")
         while not self._stop:
             self.run_jobs()
             now = time.monotonic()

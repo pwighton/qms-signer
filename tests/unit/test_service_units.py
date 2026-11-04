@@ -117,6 +117,31 @@ def test_genesis_pins_must_name_the_four_files(tmp_path):
         config_mod.parse(text)
 
 
+def test_with_no_repositories_yet_it_only_enrols(tmp_path, capsys):
+    """Before the genesis record there is no [[repo]] block: the service
+    runs for enrolment, and nothing needing a repository is attempted."""
+    from qms_signer.cli.signer_main import main
+    from qms_signer.service import anchor, audit
+    text = _config_text(tmp_path)
+    text = text[:text.index("[[repo]]")] + text[text.index("[notify]"):]
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    cfg = config_mod.parse(text)
+    assert cfg.repos == {}
+    assert main(["--config", str(path), "check-config"]) == 0
+    assert ("repositories: none yet, so nothing can be signed (enrolment "
+            "only)") in capsys.readouterr().out
+    assert main(["--config", str(path), "audit-report", "--pr", "1",
+                 "-o", str(tmp_path / "pack")]) == 2
+    assert "no repositories are configured yet" in capsys.readouterr().err
+    conn = db.connect(cfg.db_path)
+    audit.append(conn, "identify", forge_user_id=9, username="bob")
+    svc = SimpleNamespace(cfg=cfg, mirrors={})
+    assert anchor.run_if_due(svc, conn) is None
+    with pytest.raises(anchor.AnchorError, match="nowhere to keep"):
+        anchor.make(svc, conn)
+
+
 # --- what changed -----------------------------------------------------------
 
 def _summary(rows, blob="b1", problems=(), state="pending"):
@@ -329,3 +354,12 @@ def test_the_example_configuration_is_valid(tmp_path):
     assert (cfg.forgejo_audit.interval_days, cfg.forgejo_audit.token) == (
         7, "value")
     assert (cfg.backup.interval_days, cfg.backup.keep) == (1, 14)
+    # The [[repo]] block, commented out until the genesis record, is valid
+    # once uncommented.
+    assert cfg.repos == {}
+    start = text.index("# [[repo]]")
+    end = text.index("\n\n", text.index("# [repo.genesis_blobs]"))
+    block = "\n".join(line.removeprefix("# ").removeprefix("#")
+                      for line in text[start:end].splitlines())
+    cfg = config_mod.parse(text[:start] + block + text[end:])
+    assert cfg.repo("institute", "qms").pins.genesis_commit == "0" * 40

@@ -60,6 +60,9 @@ def cmd_check_config(args, cfg):
     print(f"service: {cfg.base_url}, state in {cfg.state_dir}")
     print(f"forgejo: {cfg.forgejo_url} (internal {cfg.forgejo_internal})")
     ok = True
+    if not cfg.repos:
+        print("repositories: none yet, so nothing can be signed (enrolment "
+              "only); add a [[repo]] block once the genesis record is signed")
     for full, rc in cfg.repos.items():
         perms = svc.forgejo.repository(full).get("permissions") or {}
         print(f"repository: {full}, branch {rc.branch}, genesis "
@@ -222,6 +225,10 @@ def cmd_audit_report(args, cfg):
         return 2
     full = args.repo or (next(iter(cfg.repos)) if len(cfg.repos) == 1
                          else None)
+    if not cfg.repos:
+        print("qms-signer: no repositories are configured yet",
+              file=sys.stderr)
+        return 2
     if full not in cfg.repos:
         print("qms-signer: --repo must name one of: "
               + ", ".join(cfg.repos), file=sys.stderr)

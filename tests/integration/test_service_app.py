@@ -70,6 +70,13 @@ def test_health(site):
     assert r.status_code == 200 and r.json["ok"]
 
 
+def test_with_no_repositories_yet_the_home_page_points_to_enrolment(site):
+    site.cfg.repos = {}
+    html = site.client.get("/").get_data(as_text=True)
+    assert "does not look after any repository yet" in html
+    assert 'href="/enroll"' in html
+
+
 def test_a_webhook_with_a_bad_signature_is_refused(site):
     r = _hook(site, "pull_request", {"number": 1, "repository":
                                      {"full_name": FULL}}, secret="wrong")

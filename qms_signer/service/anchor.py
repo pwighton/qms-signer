@@ -126,6 +126,9 @@ def make(svc, conn, now=None):
     head = latest(conn)
     if head is None:
         raise AnchorError("the audit log is empty")
+    if not svc.mirrors:
+        raise AnchorError("no repositories are configured yet, so there is "
+                          "nowhere to keep an anchor")
     if not cfg.signing.key_file:
         raise AnchorError("the service has no signing key configured")
     now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
@@ -181,8 +184,11 @@ def make(svc, conn, now=None):
 
 
 def run_if_due(svc, conn):
-    """The worker's daily look: anchors if `[audit]` says it is due."""
-    if not due(conn, svc.cfg.anchor, datetime.now(timezone.utc).date()):
+    """The worker's daily look: anchors if `[audit]` says it is due.  With
+    no repositories yet there is nowhere to keep one; the first anchor
+    after a [[repo]] is added covers the log from its start."""
+    if not svc.mirrors or not due(conn, svc.cfg.anchor,
+                                  datetime.now(timezone.utc).date()):
         return None
     try:
         return make(svc, conn)
