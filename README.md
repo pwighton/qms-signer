@@ -1,9 +1,8 @@
 # qms-signer
 
-Part 11 electronic signatures for a QMS kept in git and Forgejo.  The design
-is `20261026-forgejo-reauth-to-approve-via-signing-service.md` and the build
-plan `20261028-forgejo-reauth-to-approve-via-signing-service--implementation-plan.md`
-(both one directory up).
+Part 11 electronic signatures for a QMS kept in git and Forgejo.  How it
+is built is described in the Design Specification,
+`docs/validation/ds.md`.
 
 Status: milestones M1 to M7 and D1: the verifier, the checks of `main`,
 the demo infrastructure (`demo/README.md`), the signing service with the
@@ -79,13 +78,14 @@ qms-signer unlock USERNAME                     end a signing lockout
 ```
 
 All of them read `--config FILE`, `QMS_SIGNER_CONFIG`, or
-`/etc/qms-signer/config.toml` (the demo's setup step writes one; the design
-plan describes the sections).  The worker checks every open pull request
-into the controlled branch: the `qms/signatures` status and, when the state
-changes, a bot comment with a Sign link per row; once every row is signed
-it fills in the Approvals tables in one commit.  It also checks the
-controlled branch and the signature tags, pushes back a deleted tag, and
-emails QA (and security, for tags) when what it finds changes.
+`/etc/qms-signer/config.toml` (the demo's setup step writes one;
+`deploy/config.example.toml` explains the sections).  The worker checks
+every open pull request into the controlled branch: the `qms/signatures`
+status and, when the state changes, a bot comment with a Sign link per row;
+once every row is signed it fills in the Approvals tables in one commit.  It
+also checks the controlled branch and the signature tags, pushes back a
+deleted tag, and emails QA (and security, for tags) when what it finds
+changes.
 
 The web app identifies people through Forgejo and shows each pull
 request's signing page.  A person ticks the rows to sign and logs in
@@ -107,14 +107,14 @@ within 15 minutes, or a login by someone else, alert QA and security.
 
 Housekeeping, which the worker does when its settings say it is due, each
 time emailing QA: anchoring the audit log's latest fingerprint in a signed,
-timestamped `audit/<date>` tag (`[audit]`, at most daily and only after
-new entries by default); checking Forgejo's settings against the design
-plan's checklist (`[forgejo_audit]`, weekly when it has a read-only token
-of an account that administers the repositories); and backing up the
-database, evidence and mirrors (`[backup]`, daily).  For audits:
-`audit-report` writes the audit pack (signatures with their login evidence
-checked again, the whole log's chain, the log extract), and `export` an
-archive that can be checked without qms-signer.
+timestamped `audit/<date>` tag (`[audit]`, at most daily and only after new
+entries by default); checking Forgejo's settings against the checklist
+(`docs/validation/ds.md`, Section 12; `[forgejo_audit]`, weekly when it has
+a read-only token of an account that administers the repositories); and
+backing up the database, evidence and mirrors (`[backup]`, daily).  For
+audits: `audit-report` writes the audit pack (signatures with their login
+evidence checked again, the whole log's chain, the log extract), and
+`export` an archive that can be checked without qms-signer.
 
 ## Tests
 

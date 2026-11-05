@@ -37,7 +37,7 @@ scaled to a single small server:
 |---|---|---|
 | User requirements | urs.md | Part 11, SOP-002, QM-001 Appendix A |
 | Functional specification | fs.md | qms-signer's design |
-| Design specification | ds.md | The design documentation, which SOP-004 Section 4.6.1 allows to serve as the DS |
+| Design specification | ds.md | qms-signer's design and source code |
 | Installation qualification | iq.md | Run on the production server |
 | Operational qualification | oq.md | qms-signer's automated tests, run against the installed version |
 | Performance qualification | pq.md | A dry run with the real signers, the break-it tests, and the login-system test |

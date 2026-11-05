@@ -1,8 +1,8 @@
 # Performance Qualification: qms-signer
 
 Verifies that qms-signer performs as expected in production, with the
-real signers and the real login system (SOP-004 Section 4.6.2; design
-plan, Rollout Phase 5).  PQ-01 and PQ-02 use a throw-away repository with
+real signers and the real login system, before the first real signature
+(SOP-004 Section 4.6.2).  PQ-01 and PQ-02 use a throw-away repository with
 a dummy SOP, set up like the QMS repository and added to qms-signer's
 configuration for the test.
 

@@ -17,9 +17,11 @@ The guide has three parts:
 3. **Day to day:** logs, what qms-signer does on its own, backups,
    restoring and upgrading.
 
-The parts follow the institute's rollout (design plan, *Rollout at an
-institute*): Part 1 is Phase 1, the signers enrol in Phase 3, and Part 2
-comes after the genesis record of Phase 4.
+The parts follow the order in which an institute starts using
+qms-signer.  It is installed first, so that the signers can enrol.  QA
+then completes the signer registry, and the director and QA approve the
+first version of the repository's `.qms/` files on paper, in the genesis
+record.  Only then is the repository added.
 
 ## What you are installing
 
@@ -396,12 +398,12 @@ sudo systemctl reload nginx
 
 qms-signer is now ready for enrolment.  Tell QA: each signer goes to
 `https://signer.example.edu/enroll` and sends QA what it shows, for the
-signer registry (design plan, Rollout Phase 3; WI-002).
+signer registry (WI-002).
 
 ## Part 2: Add a repository
 
 Do this for each repository qms-signer is to look after, once the
-repository's genesis record is signed (design plan, Rollout Phase 4).
+repository's genesis record is signed.
 The genesis record is the paper on which the director and QA approve the
 first version of the repository's `.qms/` files, by their fingerprints.
 Those fingerprints are the **genesis pins**.  qms-signer trusts a later

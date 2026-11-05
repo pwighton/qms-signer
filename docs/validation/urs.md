@@ -49,5 +49,3 @@ requirements at the end.]`
 | URS-22 | The service's own records (audit log, login evidence) are backed up and can be restored. | 11.10(c), SOP-004 Section 4.8.4 | OQ, PQ-04 |
 | URS-23 | A change to Forgejo's protective settings is detected and reported. | 11.10(d), (g) | OQ, IQ-05 |
 | URS-24 | The institution's login system asks for the password at a forced login and nothing completes one silently. | 11.200(a)(1) | PQ-03, procedure (login-system agreement) |
-EOF
-awk 'length > 79 && !/^\|/ {print FILENAME": "FNR": "length}' urs.md

@@ -8,8 +8,7 @@ qms-signer.  This document lists them, says why each is needed, and how it
 is checked:
 
 - **V**, a validation test, run before first use and again after any change
-  to the login system (WI-003; design plan, *Rollout at an institute*,
-  Phase 5);
+  to the login system (WI-003; the validation package's PQ-03);
 - **C**, a configuration check, by the qms-signer administrator with
   central IT;
 - **A**, the written agreement with central IT (WI-003), for what only IT
