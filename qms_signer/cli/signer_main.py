@@ -256,7 +256,7 @@ def cmd_export(args, cfg):
     from ..service.worker import Service
     try:
         out = export.make(Service(cfg), db.connect(cfg.db_path),
-                          args.folder, image=args.image)
+                          args.folder, image=args.image, repos=args.repo)
     except export.ExportError as e:
         print(f"qms-signer: {e}", file=sys.stderr)
         return 1
@@ -311,8 +311,12 @@ def main(argv=None):
     ar.add_argument("--since", help="YYYY-MM-DD")
     ar.add_argument("--until", help="YYYY-MM-DD")
     ar.add_argument("-o", "--output", required=True, help="the folder")
-    ex = sub.add_parser("export", help="write an archive of the QMS")
+    ex = sub.add_parser("export", help="write an archive of the signed "
+                        "documents")
     ex.add_argument("folder", help="where to write it")
+    ex.add_argument("--repo", action="append", metavar="OWNER/NAME",
+                    help="archive only this repository (repeatable); by "
+                    "default, every one")
     ex.add_argument("--image", help="a saved container image to include "
                     "(docker save qms-signer:<version> -o FILE)")
     bk = sub.add_parser("backup", help="back up the service's own state")

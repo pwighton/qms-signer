@@ -73,7 +73,7 @@ qms-signer audit-verify                        the audit log against anchors
 qms-signer anchor                              anchor the audit log now
 qms-signer forgejo-audit [--token-file F]      check Forgejo's settings
 qms-signer audit-report --doc|--pr|... -o DIR  the audit pack
-qms-signer export FOLDER [--image FILE]        an archive of the QMS
+qms-signer export DIR [--repo R] [--image F]   an archive (all, or --repo)
 qms-signer backup [FOLDER]                     back up the service's state
 qms-signer unlock USERNAME                     end a signing lockout
 ```

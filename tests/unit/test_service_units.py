@@ -342,6 +342,16 @@ def test_audit_verify_and_unlock_commands(tmp_path, capsys):
     assert "entry 1 has been changed" in capsys.readouterr().out
 
 
+def test_export_names_the_repositories_it_can_archive(tmp_path, capsys):
+    from qms_signer.cli.signer_main import main
+    path = tmp_path / "config.toml"
+    path.write_text(_config_text(tmp_path))
+    assert main(["--config", str(path), "export", str(tmp_path / "a"),
+                 "--repo", "org/other"]) == 1
+    assert ("org/other: not a repository qms-signer looks after (it looks "
+            "after org/qms)") in capsys.readouterr().err
+
+
 def test_the_example_configuration_is_valid(tmp_path):
     from pathlib import Path
     example = Path(__file__).parents[2] / "deploy/config.example.toml"

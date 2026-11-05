@@ -565,7 +565,7 @@ a repository; backups start at once.
 | `qms-signer backup` | Makes a backup now. |
 | `qms-signer unlock USER` | Ends a signing lockout early, when QA asks. |
 | `qms-signer audit-report ... -o FOLDER` | The audit pack for an inspection (WI-004). |
-| `qms-signer export FOLDER` | A self-checking archive of the whole QMS (WI-004). |
+| `qms-signer export FOLDER` | A self-checking archive of every repository, or of one with `--repo OWNER/NAME` (WI-004). |
 
 `qms-signer COMMAND --help` explains each.  The commands run as the
 qms-signer account, so `-o` and `export` need a folder it can write, such

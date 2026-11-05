@@ -132,6 +132,18 @@ def test_verify_md_checks_a_signature_step_by_step(archive):
     assert "people:" in out  # the registry version the record names
 
 
+def test_chosen_repositories_only(released, tmp_path):
+    out = export.make(released.svc, released.svc.connect(),
+                      tmp_path / "out", repos=[FULL, FULL])
+    assert [p.name for p in (out / "repos").iterdir()] == [REPO_DIR]
+    with pytest.raises(export.ExportError,
+                       match="other/repo: not a repository qms-signer looks "
+                       f"after \\(it looks after {FULL}\\)"):
+        export.make(released.svc, released.svc.connect(), tmp_path / "out",
+                    repos=["other/repo"])
+    assert len(list((tmp_path / "out").iterdir())) == 1  # nothing written
+
+
 def test_a_container_image_can_be_included(released, tmp_path):
     image = tmp_path / "qms-signer-image.tar"
     manifest = json.dumps([{"Config": "blobs/sha256/" + "ab" * 32,

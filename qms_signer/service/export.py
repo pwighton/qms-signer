@@ -166,19 +166,27 @@ def _audit(svc, conn, dest):
     return problems
 
 
-def make(svc, conn, out_dir, image=None, now=None):
-    """Writes one archive under `out_dir`; returns its folder."""
+def make(svc, conn, out_dir, image=None, now=None, repos=None):
+    """Writes one archive under `out_dir`, of `repos` or by default every
+    repository; returns its folder.  The audit log and the evidence store
+    go in whole either way: the log's chain can only be checked whole."""
     cfg = svc.cfg
     if not cfg.repos:
         raise ExportError("no repositories are configured yet")
+    chosen = list(dict.fromkeys(repos or cfg.repos))
+    unknown = [full for full in chosen if full not in cfg.repos]
+    if unknown:
+        raise ExportError(f"{', '.join(unknown)}: not a repository "
+                          "qms-signer looks after (it looks after "
+                          f"{', '.join(cfg.repos)})")
     now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
     out = Path(out_dir) / f"qms-archive-{now.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True, mode=0o700)
     parts = []
-    for full, rc in cfg.repos.items():
+    for full in chosen:
         dest = out / "repos" / full.replace("/", "__")
         dest.mkdir(parents=True)
-        parts.append(_repository(svc, full, rc, dest, now))
+        parts.append(_repository(svc, full, cfg.repos[full], dest, now))
     chain_problems = _audit(svc, conn, out / "audit")
     evidence = cfg.state_dir / "evidence"
     if evidence.exists():
