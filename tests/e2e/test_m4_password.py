@@ -77,7 +77,7 @@ def world(tmp_path_factory):
     env = os.environ
     state = Path(env["QMS_STATE_DIR"])
     admin = Admin(FORGEJO, (env.get("QMS_ADMIN_USER", "qms-admin"),
-                            env.get("QMS_ADMIN_PASSWORD", "qms-admin-demo-1")))
+                            env.get("QMS_ADMIN_PASSWORD", "qms-admin-demo")))
     suffix = secrets.token_hex(3)
     org, repo = f"m4-{suffix}", "qms"
     full = f"{org}/{repo}"

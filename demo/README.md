@@ -22,7 +22,7 @@ to Forgejo through Keycloak, the demo's "institution login".
 | Dave Lee | dave | dave-demo | Approver of SOPs (a substitute for Bob) |
 | Mallory Grey | mallory | mallory-demo | Write access, no signing rights |
 
-Forgejo's site admin is `qms-admin` / `qms-admin-demo-1`, a local account
+Forgejo's site admin is `qms-admin` / `qms-admin-demo`, a local account
 used only by setup and the tamper scripts.  `qms-auditor` administers
 obs-qms only, and its read-only token lets qms-signer check Forgejo's
 settings weekly.  All passwords and secrets here and in `.env` are for the

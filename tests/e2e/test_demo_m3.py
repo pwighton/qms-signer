@@ -23,7 +23,7 @@ PAGE = f"{SIGNER}/r/{REPO}/pulls/1"
 
 def _admin():
     return (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
-            os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo-1"))
+            os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo"))
 
 
 @pytest.fixture(scope="module")

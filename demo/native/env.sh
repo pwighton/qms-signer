@@ -52,7 +52,7 @@ export QMS_OBS_QMS_BUNDLE=$QMS_REPO/demo/obs-qms.bundle
 
 # Demo-only credentials (the same as demo/.env for compose).
 export QMS_ADMIN_USER=qms-admin
-export QMS_ADMIN_PASSWORD=qms-admin-demo-1
+export QMS_ADMIN_PASSWORD=qms-admin-demo
 export QMS_FORGEJO_CLIENT_SECRET=forgejo-demo-secret
 export QMS_SIGNER_OIDC_SECRET=qms-signer-oidc-demo-secret
 export KC_BOOTSTRAP_ADMIN_USERNAME=kc-admin

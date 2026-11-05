@@ -37,7 +37,7 @@ def test_alice_logs_in_through_keycloak_and_sees_the_first_release():
     assert "First release of the QMS" in pulls.text
     # The login linked to the account the setup step made; no second one.
     admin = (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
-             os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo-1"))
+             os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo"))
     users = httpx.get(f"{FORGEJO}/api/v1/admin/users", auth=admin).json()
     assert sorted(u["login"] for u in users) == [
         "alice", "bob", "carol", "dave", "mallory", "qms-admin",

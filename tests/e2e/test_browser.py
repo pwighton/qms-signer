@@ -100,7 +100,7 @@ def browser_pull():
     """A pull request adding one new SOP, opened as Alice."""
     admin = Admin(FORGEJO, (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
                             os.environ.get("QMS_ADMIN_PASSWORD",
-                                           "qms-admin-demo-1")))
+                                           "qms-admin-demo")))
     suffix = secrets.token_hex(3)
     text = controlled_text(SOP_005).replace(
         "- Document ID: SOP-005", "- Document ID: SOP-090", 1).replace(

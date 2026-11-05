@@ -44,7 +44,7 @@ KEYCLOAK_IDS = {"alice": "0a11ce00-0000-4000-8000-000000000001",
 def admin():
     return Admin(FORGEJO, (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
                            os.environ.get("QMS_ADMIN_PASSWORD",
-                                          "qms-admin-demo-1")))
+                                          "qms-admin-demo")))
 
 
 def wait_for(what, check, timeout=120):
