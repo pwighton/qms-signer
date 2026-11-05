@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 demo/native/state/
 *.egg-info/
+# Copies taken out of the demo (personal data, even if made up)
+demo/archive*/
+demo/pack*/
