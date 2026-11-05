@@ -63,8 +63,13 @@ def test_what_the_archive_holds(archive):
     # The verifier only: not the web service, nor PyYAML's compiled part.
     assert not any("service" in f or f.endswith(".so") for f in files
                    if f.startswith("software/"))
-    assert "- No container image was included." in (
-        archive / "README.md").read_text()
+    readme = (archive / "README.md").read_text()
+    assert "- No container image was included." in readme
+    flat = " ".join(readme.split())
+    assert (f"This folder is an archive of the repository {FULL}, kept at "
+            "http://") in flat
+    assert ('described in Forgejo as "QMS documents (test)", as of commit'
+            in flat)
     # The released file, not a rendering of it.
     released_text = (archive / f"{repo}/documents/{SOP_002}").read_text()
     assert "| Approver | Bob Jones | Signed electronically" in released_text
@@ -133,9 +138,12 @@ def test_verify_md_checks_a_signature_step_by_step(archive):
 
 
 def test_chosen_repositories_only(released, tmp_path):
+    released.fake.description = ""  # then the name alone
     out = export.make(released.svc, released.svc.connect(),
                       tmp_path / "out", repos=[FULL, FULL])
     assert [p.name for p in (out / "repos").iterdir()] == [REPO_DIR]
+    flat = " ".join((out / "README.md").read_text().split())
+    assert f"the repository {FULL}, as of commit" in flat
     with pytest.raises(export.ExportError,
                        match="other/repo: not a repository qms-signer looks "
                        f"after \\(it looks after {FULL}\\)"):

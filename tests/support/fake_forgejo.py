@@ -19,6 +19,7 @@ TOKEN = "bot-token"
 class FakeForgejo:
     def __init__(self, full_name="demo-institute/obs-qms"):
         self.full_name = full_name
+        self.description = "QMS documents (test)"
         self.pulls = {}  # number -> pull request JSON
         self.statuses = {}  # sha -> [status JSON, oldest first]
         self.comments = {}  # number -> [comment JSON]
@@ -150,6 +151,7 @@ class FakeForgejo:
             return 401, {"message": "token is required"}
         if path == repo:
             return 200, {"full_name": self.full_name,
+                         "description": self.description,
                          "permissions": {"pull": True, "push": True,
                                          "admin": False}}
         if path == f"{repo}/pulls":

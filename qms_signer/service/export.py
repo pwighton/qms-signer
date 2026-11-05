@@ -62,6 +62,7 @@ class RepoPart:
     commit: str
     documents: int
     example: str | None  # a signature tag, for VERIFY.md
+    description: str  # Forgejo's description of the repository, or ""
 
 
 def _copy_verifier(dest):
@@ -93,6 +94,11 @@ def _image_ref(path):
 
 
 def _repository(svc, full, rc, dest, now):
+    try:
+        description = (svc.forgejo.repository(full).get("description")
+                       or "").strip()
+    except QmsError as e:
+        raise ExportError(f"{full}: Forgejo could not be read: {e}") from None
     mirror = svc.mirrors[full]
     with mirror.lock():
         mirror.ensure()
@@ -140,7 +146,7 @@ def _repository(svc, full, rc, dest, now):
             tags = [r.name.removeprefix("refs/tags/")
                     for r in repo.for_each_ref("refs/tags/sig/")]
     return RepoPart(dest.name, full, result.commit, len(result.documents),
-                    tags[0] if tags else None)
+                    tags[0] if tags else None, description)
 
 
 def _audit(svc, conn, dest):
@@ -281,16 +287,25 @@ def _sh(*commands, indent=""):
             for line in ("```sh", *commands, "```")]
 
 
+def _names(items):
+    return (", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1
+            else items[0])
+
+
 def readme(cfg, parts, image_ref, now, chain_problems):
+    names = [p.full_name for p in parts]
+    what = (f"the repository {names[0]}, kept at {cfg.forgejo_url}"
+            if len(parts) == 1 else
+            f"{len(parts)} repositories, kept at {cfg.forgejo_url}: "
+            f"{_names(names)}")
     lines = [
-        "# QMS archive", "",
-        _wrap("This folder is an archive of the quality management system "
-              f"(QMS) kept at {cfg.forgejo_url}, made on "
+        "# Archive of signed documents", "",
+        _wrap(f"This folder is an archive of {what}.  It was made on "
               f"{now.strftime('%Y-%m-%d at %H:%M:%S')} UTC by qms-signer "
               f"{__version__}, the institute's signing service.  It holds "
-              "the controlled documents, every electronic signature on "
-              "them, and the evidence behind each signature, and it can be "
-              "checked without the systems that made it."), "",
+              "the documents, every electronic signature on them, and the "
+              "evidence behind each signature, and it can be checked "
+              "without the systems that made it."), "",
         _wrap("The documents were kept in git, a version-control system "
               "that keeps every version of every file.  They were approved "
               "with electronic signatures, which qms-signer recorded in the "
@@ -304,9 +319,11 @@ def readme(cfg, parts, image_ref, now, chain_problems):
               "signed a dated statement that it is one."), "",
         "## What it contains", ""]
     for p in parts:
+        described = (f", described in Forgejo as \"{p.description}\""
+                     if p.description else "")
         lines += [
-            _wrap(f"`repos/{p.name}/`: the repository {p.full_name}, as of "
-                  f"commit {p.commit}:", "- "),
+            _wrap(f"`repos/{p.name}/`: the repository {p.full_name}"
+                  f"{described}, as of commit {p.commit}:", "- "),
             _wrap("`repo.bundle`: the whole repository in one file that "
                   "git can read: every version of every document, every "
                   "branch and pull request, and the tags that hold the "
@@ -397,9 +414,8 @@ def verify_md(parts, image_ref):
         "depend on any program from the institute.")
     count = "three" if image_ref else "two"
     about = (
-        "This archive is a copy of a quality management system (QMS) whose "
-        "controlled documents were approved with electronic signatures.  "
-        "The documents were kept in git, a version-control system that "
+        "This archive holds documents that were approved with electronic "
+        "signatures.  They were kept in git, a version-control system that "
         "keeps every version of every file.  The whole history is in "
         f"`{repo}/repo.bundle`, a single file that git can read.")
     if len(parts) > 1:
