@@ -15,8 +15,8 @@ them, and can be checked without Forgejo or qms-signer running.
 - `software/verifier/`: the verifier's source with PyYAML's pure-Python
   code, runnable with plain `python3`; with `--image`, the container image
   too;
-- `README.md`, `VERIFY.md` (checking a signature by hand), and
-  `MANIFEST.sha256`, timestamped by the TSA in `MANIFEST.tsr`.
+- `README.md`, `VERIFY.md` (what the signatures are and how to check
+  them), and `MANIFEST.sha256`, timestamped by the TSA in `MANIFEST.tsr`.
 
 QA makes one at study close-out and on request (WI-004).  It holds
 personal data, so access to it is restricted like access to the server.
@@ -24,9 +24,11 @@ personal data, so access to it is restricted like access to the server.
 
 import hashlib
 import json
+import re
 import shutil
 import tarfile
 import tempfile
+import textwrap
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -167,6 +169,8 @@ def _audit(svc, conn, dest):
 def make(svc, conn, out_dir, image=None, now=None):
     """Writes one archive under `out_dir`; returns its folder."""
     cfg = svc.cfg
+    if not cfg.repos:
+        raise ExportError("no repositories are configured yet")
     now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
     out = Path(out_dir) / f"qms-archive-{now.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True, mode=0o700)
@@ -253,156 +257,334 @@ def check(out, roots_pem=None):
 
 # --- the texts --------------------------------------------------------------
 
+def _wrap(text, first=""):
+    """A paragraph or list item wrapped for reading as plain text, with
+    each `code span` kept on one line."""
+    text = re.sub(r"`[^`]*`", lambda m: m.group().replace(" ", "\0"), text)
+    return textwrap.fill(text, width=76, initial_indent=first,
+                         subsequent_indent=" " * len(first),
+                         break_long_words=False,
+                         break_on_hyphens=False).replace("\0", " ")
+
+
+def _sh(*commands, indent=""):
+    """A block of shell commands, indented to sit under a list item."""
+    return [indent + line if line else line
+            for line in ("```sh", *commands, "```")]
+
+
 def readme(cfg, parts, image_ref, now, chain_problems):
     lines = [
         "# QMS archive", "",
-        f"Made {now.strftime('%Y-%m-%d %H:%M:%S')} UTC by qms-signer "
-        f"{__version__}, from {cfg.forgejo_url}.", "",
-        "It holds the controlled documents, every signature and the "
-        "evidence behind them, and can be checked without Forgejo or "
-        "qms-signer.  It contains personal data (logins, failed logins); "
-        "keep access to it restricted.  Under SOP-002 it becomes a certified "
-        "copy once QA has checked it and signed a dated statement that it "
-        "is one.", "",
-        "## Contents", ""]
+        _wrap("This folder is an archive of the quality management system "
+              f"(QMS) kept at {cfg.forgejo_url}, made on "
+              f"{now.strftime('%Y-%m-%d at %H:%M:%S')} UTC by qms-signer "
+              f"{__version__}, the institute's signing service.  It holds "
+              "the controlled documents, every electronic signature on "
+              "them, and the evidence behind each signature, and it can be "
+              "checked without the systems that made it."), "",
+        _wrap("The documents were kept in git, a version-control system "
+              "that keeps every version of every file.  They were approved "
+              "with electronic signatures, which qms-signer recorded in the "
+              "same repository.  `VERIFY.md` explains what the signatures "
+              "are and how to check them."), "",
+        _wrap("**Personal data.**  The archive shows who logged in and "
+              "when, including failed logins.  Keep access to it "
+              "restricted."), "",
+        _wrap("**Certified copy.**  Under the institute's SOP-002, the "
+              "archive becomes a certified copy once QA has checked it and "
+              "signed a dated statement that it is one."), "",
+        "## What it contains", ""]
     for p in parts:
-        lines += [f"- `repos/{p.name}/`: {p.full_name} at {p.commit}:",
-                  "  - `repo.bundle`: every branch, tag (signatures `sig/`, "
-                  "timestamps `ts/`, audit-log anchors `audit/`) and pull "
-                  "request; `git bundle verify`, run inside any "
-                  "repository, checks it;",
-                  f"  - `documents/`: the {p.documents} controlled documents "
-                  "as plain Markdown, with their images, and the `.qms/` "
-                  "files;",
-                  "  - `signature-report.md` and `.json`: every signature "
-                  "checked, with history;",
-                  "  - `pins.toml`, `allowed_signers`, `tsa-roots.pem`: what "
-                  "the checks start from."]
+        lines += [
+            _wrap(f"`repos/{p.name}/`: the repository {p.full_name}, as of "
+                  f"commit {p.commit}:", "- "),
+            _wrap("`repo.bundle`: the whole repository in one file that "
+                  "git can read: every version of every document, every "
+                  "branch and pull request, and the tags that hold the "
+                  "signatures (`sig/`), their timestamps (`ts/`) and the "
+                  "audit-log anchors (`audit/`);", "  - "),
+            _wrap(f"`documents/`: the {p.documents} controlled documents as "
+                  "released, as plain Markdown files with their images, "
+                  "and the `.qms/` files: the signer registry, the signing "
+                  "policy, the service's key and the TSA's certificates;",
+                  "  - "),
+            _wrap("`signature-report.md`: the signature report made with "
+                  "the archive, with every signature and the result of "
+                  "each check, document by document; "
+                  "`signature-report.json` holds the same for programs;",
+                  "  - "),
+            _wrap("`pins.toml`, `allowed_signers` and `tsa-roots.pem`: "
+                  "what the checks start from (`VERIFY.md` explains "
+                  "them).", "  - ")]
     lines += [
-        "- `audit/audit-log.jsonl`: the whole audit log; "
-        "`audit/chain-status.txt`: its chain and anchors"
-        + (" (**problems were found**)" if chain_problems else "") + ";",
-        "- `evidence/`: the identity providers' signed login replies, with "
-        "the keys or metadata needed to check each;",
-        "- `software/verifier/`: the verifier, runnable with plain "
-        "`python3` (see `VERIFY.md`);"]
+        _wrap("`audit/audit-log.jsonl`: qms-signer's whole audit log "
+              "(logins, signings, alerts and its own housekeeping), one "
+              "entry per line.  Each entry includes a fingerprint of the "
+              "one before, so a changed or deleted entry shows.  "
+              "`audit/chain-status.txt` says whether that chain is intact "
+              "and matches the anchors"
+              + ("; **it found problems: read it first**." if chain_problems
+                 else "."), "- "),
+        _wrap("`evidence/`: for each signing, the institution login's "
+              "signed reply, with the keys or metadata needed to check it.  "
+              "They show who logged in for each signature.", "- "),
+        _wrap("`software/verifier/`: the program that checks the "
+              "signatures, which runs with plain `python3` (`VERIFY.md`).",
+              "- ")]
     if image_ref:
-        lines.append(f"- `software/{image_ref[0]}`: the container image "
-                     f"qms-signer ran, `{image_ref[2]}` ({image_ref[1]});")
+        lines.append(_wrap(
+            f"`software/{image_ref[0]}`: the container image qms-signer "
+            f"ran, `{image_ref[2]}` ({image_ref[1]}), which holds the same "
+            "verifier.", "- "))
     else:
-        lines.append("- no container image was included;")
+        lines.append("- No container image was included.")
     lines += [
-        "- `VERIFY.md`: how to check a signature;",
-        "- `MANIFEST.sha256`: a SHA-256 for every other file, timestamped "
-        "by the TSA in `MANIFEST.tsr`.", "",
-        "## Checking that the archive has not changed", "",
-        "    sha256sum -c MANIFEST.sha256",
-        "    openssl ts -verify -in MANIFEST.tsr -token_in \\",
-        "        -data MANIFEST.sha256 -CAfile repos/"
-        f"{parts[0].name if parts else '<repo>'}/tsa-roots.pem", ""]
+        _wrap("`VERIFY.md`: what the signatures are and how to check "
+              "them.", "- "),
+        _wrap("`MANIFEST.sha256` and `MANIFEST.tsr`: a fingerprint "
+              "(SHA-256) of every other file, and a timestamp of that list "
+              "from an independent timestamping authority (TSA).", "- "),
+        "",
+        "## Checking that nothing has changed", "",
+        _wrap("Open a terminal in this folder.  The first command "
+              "recomputes every file's fingerprint and compares it with "
+              "the list.  The others check the TSA's timestamp on the list, "
+              "as of the time it was made, which shows the list itself is "
+              "unchanged.  They need `sha256sum`, `openssl` and GNU `date` "
+              "(standard on Linux; on macOS, install GNU coreutils and use "
+              "`gsha256sum` and `gdate`)."), "",
+        *_sh("sha256sum --check --quiet MANIFEST.sha256",
+             "T=$(openssl ts -reply -in MANIFEST.tsr -token_in -text |",
+             "    sed -n 's/^Time stamp: //p')",
+             "openssl ts -verify -in MANIFEST.tsr -token_in \\",
+             "    -data MANIFEST.sha256 \\",
+             f"    -CAfile repos/{parts[0].name}/tsa-roots.pem \\",
+             "    -attime \"$(date -u -d \"$T\" +%s)\""), "",
+        _wrap("The first prints nothing when every file is as it was "
+              "written, and names any file that is missing or differs.  "
+              "The last prints `Verification: OK`; openssl may also "
+              "print the name of its configuration file."), "",
+        "## Checking the signatures", "",
+        "See `VERIFY.md`.", ""]
     return "\n".join(lines)
 
 
 def verify_md(parts, image_ref):
     p = parts[0]
+    repo = f"repos/{p.name}"
     example = p.example or "sig/<DOCUMENT>/<BLOB>/<ROLE>/<PERSON>"
     ts_example = "ts/" + example.removeprefix("sig/")
+    ways = [
+        "**With the archived verifier,** a program included here, which "
+        "checks every signature and writes a report.  It needs Python 3.12 "
+        "or later, `git`, `ssh-keygen` and `openssl`, and nothing else "
+        "installed."]
+    if image_ref:
+        ways.append("**With the archived container image,** the same "
+                    "verifier as qms-signer ran it, for Docker or Podman.")
+    ways.append(
+        "**By hand,** one signature at a time, with `git`, `ssh-keygen` "
+        "and `openssl` alone.  It is slower, but shows the checks do not "
+        "depend on any program from the institute.")
+    count = "three" if image_ref else "two"
+    about = (
+        "This archive is a copy of a quality management system (QMS) whose "
+        "controlled documents were approved with electronic signatures.  "
+        "The documents were kept in git, a version-control system that "
+        "keeps every version of every file.  The whole history is in "
+        f"`{repo}/repo.bundle`, a single file that git can read.")
+    if len(parts) > 1:
+        about += (f"  The archive holds {len(parts)} repositories, each in "
+                  "its own folder under `repos/`; the commands below use "
+                  f"`{repo}`, so change the folder name for the others.")
     lines = [
-        "# Checking signatures", "",
-        "Three ways, from most to least convenient: the archived verifier, "
-        "the archived container image (if included), or by hand with "
-        "`git`, `ssh-keygen` and `openssl`.  Run the commands from this "
-        "folder.", "",
+        "# Checking the signatures", "",
+        "## What this is about", "",
+        _wrap(about), "",
+        _wrap("Each **signature** is a record that a named person approved "
+              "one exact version of one document, in a stated role (such "
+              "as Author, Approver or QA Representative) and with a stated "
+              "meaning, at a stated time.  The records were made by "
+              "qms-signer, the institute's signing service, at the moment "
+              "of signing, after it had the person log in again.  Each "
+              "record is kept in the repository as a git tag named after "
+              "the document, the version of its content, the role and the "
+              "person, for example:"), "",
+        f"    {example}", "",
+        _wrap("A second tag of the same name, starting `ts/` instead of "
+              "`sig/`, holds a timestamp for it."), "",
+        "## What checking a signature shows", "",
+        _wrap("**The record has not changed since it was made.**  An "
+              "independent timestamping authority (TSA) timestamped each "
+              "record when it was made; any later change breaks the "
+              "timestamp.", "1. "),
+        _wrap("**It was made by the signing service.**  qms-signer signed "
+              "each record with its own key, whose public half is listed "
+              "in the repository.", "2. "),
+        _wrap("**It is for exactly this content.**  The record gives the "
+              "SHA-256 fingerprint of the document as signed.", "3. "),
+        _wrap("**The person was allowed to sign it.**  The record names "
+              "the version of the signer registry in force, which lists "
+              "each person's roles and the dates they may sign.", "4. "),
+        "",
+        _wrap("The verifier also checks each document as a whole: that "
+              "every required role signed, that the policy's separation of "
+              "duties was kept (for example, that QA did not approve a "
+              "document they wrote), and that the Approvals table in each "
+              "released document matches its signatures."), "",
+        "## What the checks start from", "",
+        _wrap(f"The checks trust three files in `{repo}/`.  Compare them "
+              "with the institute's records before relying on the "
+              "results:"), "",
+        _wrap("`pins.toml`: the fingerprints of the first approved version "
+              "of the registry, the policy, the service's key and the "
+              "TSA's certificates.  The institute's director and QA "
+              "approved that version on paper, in the **genesis record**, "
+              "and the two should be identical.  A later change to those "
+              "files counts only if it was itself signed under the version "
+              "before.", "- "),
+        _wrap("`allowed_signers`: the signing service's public key.", "- "),
+        _wrap("`tsa-roots.pem`: the TSA's certificates.", "- "),
+        "",
+        f"## {count.capitalize()} ways to check", "",
+        f"There are {count} ways to check the signatures in this archive:",
+        ""]
+    lines += [_wrap(w, f"{i}. ") for i, w in enumerate(ways, 1)]
+    lines += [
+        "",
+        _wrap("Open a terminal in this folder, the one that holds this "
+              "file, and run the commands from there."), "",
         "## With the archived verifier", "",
-        "Needs Python 3.12 or later, `git`, `ssh-keygen` and `openssl`; "
-        "nothing to install.", "",
-        "```sh",
-        f"git clone --quiet --mirror repos/{p.name}/repo.bundle "
-        "/tmp/qms-repo.git",
-        "PYTHONPATH=software/verifier python3 -m qms_signer.cli.verify_main "
-        "\\",
-        f"    --repo /tmp/qms-repo.git --pins repos/{p.name}/pins.toml \\",
-        "    report main --history",
-        "```", "",
-        f"The result should match `repos/{p.name}/signature-report.md`.", ""]
+        _wrap("First make a working copy of the repository from the "
+              "bundle, outside this folder so the archive stays unchanged, "
+              "then run the verifier on it:"), "",
+        *_sh(f"git clone --quiet --mirror {repo}/repo.bundle \\",
+             "    /tmp/qms-repo.git",
+             "PYTHONPATH=software/verifier \\",
+             "    python3 -m qms_signer.cli.verify_main \\",
+             f"    --repo /tmp/qms-repo.git --pins {repo}/pins.toml \\",
+             "    report main --history"), "",
+        _wrap("It prints the signature report: a summary, then each "
+              "controlled document on `main` with its signatures and the "
+              "result of every check, and, with `--history`, the "
+              "signatures on earlier versions.  The summary's `Result` line "
+              "should read `OK`, with every document complete.  The report "
+              f"should match `{repo}/signature-report.md`, which was made "
+              "with the archive."), ""]
     if image_ref:
         lines += [
             "## With the archived container image", "",
-            "On the copy of the repository made above:", "",
-            "```sh",
-            f"docker load -i software/{image_ref[0]}",
-            "docker run --rm --user \"$(id -u):$(id -g)\" "
-            "-v \"$PWD:/archive:ro\" \\",
-            "    -v /tmp/qms-repo.git:/repo:ro "
-            f"{image_ref[2]} qms-verify --repo /repo \\",
-            f"    --pins /archive/repos/{p.name}/pins.toml report main "
-            "--history",
-            "```", "",
-            "`podman` works the same way.", ""]
+            _wrap(f"The archive includes the container image qms-signer "
+                  f"ran, `{image_ref[2]}`.  It holds the same verifier, so "
+                  "it gives the same report without Python on your "
+                  "computer.  It needs Docker or Podman, and the working "
+                  "copy of the repository made in the previous section."),
+            "",
+            *_sh(f"docker load -i software/{image_ref[0]}",
+                 "docker run --rm --user \"$(id -u):$(id -g)\" \\",
+                 "    -v \"$PWD:/archive:ro\" \\",
+                 "    -v /tmp/qms-repo.git:/repo:ro \\",
+                 f"    {image_ref[2]} qms-verify --repo /repo \\",
+                 f"    --pins /archive/{repo}/pins.toml \\",
+                 "    report main --history"),
+            "",
+            "With Podman, replace `docker` with `podman`.", ""]
     lines += [
         "## By hand", "",
-        "Needs `git`, `ssh-keygen` (OpenSSH 8.1 or later), `openssl`, and "
-        "GNU `date`.  Each step is a shell command; together they check one "
-        f"signature, `{example}`.", "",
-        "1. Copy the repository out of the bundle, and check the bundle "
-        "(git checks a bundle from inside a repository):", "",
-        "```sh",
-        "A=\"$PWD\"",
-        "rm -rf /tmp/qms-check.git",
-        f"git clone --quiet --mirror \"$A/repos/{p.name}/repo.bundle\" "
-        "/tmp/qms-check.git",
-        "cd /tmp/qms-check.git",
-        f"git bundle verify --quiet \"$A/repos/{p.name}/repo.bundle\"",
-        "```", "",
-        "2. Read the signature record: who signed, what, the role and "
-        "meaning, when, and how they logged in.  It is the tag's message, "
-        "before the SSH signature:", "",
-        "```sh",
-        f"git cat-file tag {example} > tag.raw",
-        "sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' tag.raw",
-        "```", "",
-        "3. Check the timestamp.  The `ts/` tag of the same name holds the "
-        "TSA's token over the whole signature tag; its time is when the "
-        "signature existed:", "",
-        "```sh",
-        f"git cat-file tag {ts_example} | sed -n 's/^RFC3161-Token: //p' "
-        "| base64 -d > token.der",
-        "T=$(openssl ts -reply -in token.der -token_in -text "
-        "| sed -n 's/^Time stamp: //p')",
-        "echo \"timestamped at $T\"",
-        "openssl ts -verify -in token.der -token_in -data tag.raw \\",
-        f"    -CAfile \"$A/repos/{p.name}/tsa-roots.pem\" "
-        "-attime \"$(date -u -d \"$T\" +%s)\"",
-        "```", "",
-        "4. Check the service's signature, as of that time.  It covers "
-        "every byte before the line `-----BEGIN SSH SIGNATURE-----`:", "",
-        "```sh",
-        "sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' tag.raw > tag.sig",
-        "sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' tag.raw > tag.payload",
-        f"ssh-keygen -Y verify -f \"$A/repos/{p.name}/allowed_signers\" \\",
-        "    -I qms-signing-service -n git -s tag.sig \\",
-        "    -O verify-time=\"$(date -u -d \"$T\" +%Y%m%d%H%M%SZ)\" "
-        "< tag.payload",
-        "```", "",
-        "`allowed_signers` here is the version in force when the archive "
-        "was made; a key removed since is in the history of "
-        "`.qms/allowed_signers` (`git log -p -- .qms/allowed_signers`).", "",
-        "5. Check the content.  The tag points at the document as signed: "
-        "the file with its Approvals table's Name and Signature/Date cells "
-        "blank.  Its SHA-256 is the record's `Content-SHA256`:", "",
-        "```sh",
-        f"BLOB=$(git cat-file tag {example} | sed -n 's/^object //p')",
-        "git cat-file -p \"$BLOB\" | sha256sum",
-        "sed -n 's/^Content-SHA256: //p' tag.raw",
-        "```", "",
-        "   To compare it with the released file, "
-        "`git show main:<Path from the record>` and `diff`: only the Name "
-        "and Signature/Date cells differ.", "",
-        "6. Check that the signer could sign.  The record's `Registry` line "
-        "names the version of `.qms/signers.yaml` used, with the person's "
-        "roles, the kinds of document they may sign, and the dates they may "
-        "sign between:", "",
-        "```sh",
-        "git cat-file -p \"$(sed -n 's/^Registry: .* //p' tag.raw)\"",
-        "```", ""]
+        _wrap(f"These steps check one signature, `{example}`.  For "
+              "another, change `TAG` in step 2.  They need `git`, "
+              "`ssh-keygen` (OpenSSH 8.1 or later), `openssl`, and GNU "
+              "`date` (standard on Linux; on macOS, install GNU coreutils "
+              "and use `gdate`).  Run them in order, in the same terminal: "
+              "step 1 remembers this folder as `$A` and moves into a "
+              "working copy of the repository."), "",
+        _wrap("Make a working copy of the repository from the bundle, and "
+              "check that the bundle is complete.  git can check a bundle "
+              "only from inside a repository, hence the copy first.",
+              "1. "), "",
+        *_sh("A=\"$PWD\"",
+             "rm -rf /tmp/qms-check.git",
+             f"git clone --quiet --mirror \"$A/{repo}/repo.bundle\" \\",
+             "    /tmp/qms-check.git",
+             "cd /tmp/qms-check.git",
+             f"git bundle verify --quiet \"$A/{repo}/repo.bundle\"",
+             indent="   "), "",
+        _wrap("No output means the bundle is complete and intact.", "   "),
+        "",
+        _wrap("Read the signature record.  It is the tag's message: who "
+              "signed, which document and version, the role and meaning, "
+              "when, and how they logged in.  The SSH signature after it is "
+              "cut off here, to be checked in step 4.", "2. "), "",
+        *_sh(f"TAG={example}",
+             "git cat-file tag \"$TAG\" > tag.raw",
+             "sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' tag.raw",
+             indent="   "), "",
+        _wrap("You should see lines such as `Document:`, `Role:`, "
+              "`Meaning:`, `Signer:` and `Signed-At:`.", "   "), "",
+        _wrap("Check the timestamp.  This shows the record has not changed "
+              "since the TSA timestamped it, and when that was.  The `ts/` "
+              "tag of the same name holds the TSA's token, made over the "
+              "whole signature tag.", "3. "), "",
+        *_sh("git cat-file tag \"ts/${TAG#sig/}\" |",
+             "    sed -n 's/^RFC3161-Token: //p' | base64 -d > token.der",
+             "T=$(openssl ts -reply -in token.der -token_in -text |",
+             "    sed -n 's/^Time stamp: //p')",
+             "echo \"timestamped at $T\"",
+             "openssl ts -verify -in token.der -token_in -data tag.raw \\",
+             f"    -CAfile \"$A/{repo}/tsa-roots.pem\" \\",
+             "    -attime \"$(date -u -d \"$T\" +%s)\"",
+             indent="   "), "",
+        _wrap("You should see `timestamped at` and the time, then "
+              "`Verification: OK`; openssl may also print the name of its "
+              "configuration file.", "   "), "",
+        _wrap("Check the service's signature.  This shows the record was "
+              "made by qms-signer, with the key listed in "
+              "`allowed_signers`, and that the key was valid at the time of "
+              "the timestamp.  The signature covers every byte before the "
+              "line `-----BEGIN SSH SIGNATURE-----`.", "4. "), "",
+        *_sh("sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' tag.raw "
+             "> tag.sig",
+             "sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' tag.raw "
+             "> tag.payload",
+             f"ssh-keygen -Y verify -f \"$A/{repo}/allowed_signers\" \\",
+             "    -I qms-signing-service -n git -s tag.sig \\",
+             "    -O verify-time=\"$(date -u -d \"$T\" +%Y%m%d%H%M%SZ)\" \\",
+             "    < tag.payload",
+             indent="   "), "",
+        _wrap("You should see `Good \"git\" signature for "
+              "qms-signing-service`.  `allowed_signers` here is the version "
+              "in force when the archive was made; a key removed since is "
+              "in the history of `.qms/allowed_signers` "
+              "(`git log -p -- .qms/allowed_signers`).", "   "), "",
+        _wrap("Check the content.  This shows the signature is for exactly "
+              "this version of the document.  The tag points at the "
+              "document as signed, which is the file with its Approvals "
+              "table's Name and Signature/Date cells left blank: qms-signer "
+              "fills them in once everyone has signed.  Its SHA-256 "
+              "fingerprint must equal the record's `Content-SHA256`.",
+              "5. "), "",
+        *_sh("BLOB=$(git cat-file tag \"$TAG\" | sed -n 's/^object //p')",
+             "git cat-file -p \"$BLOB\" | sha256sum",
+             "sed -n 's/^Content-SHA256: //p' tag.raw",
+             indent="   "), "",
+        _wrap("The two 64-character fingerprints should be the same.  To "
+              "compare the signed version with the released file, use "
+              "`git show main:<Path from the record>` and `diff`: only the "
+              "Name and Signature/Date cells differ.", "   "), "",
+        _wrap("Check that the signer could sign.  The record's `Registry` "
+              "line names the version of the signer registry "
+              "(`.qms/signers.yaml`) in force when they signed.  It lists "
+              "each person with their roles, the kinds of document they "
+              "may sign, and the dates between which they may sign.",
+              "6. "), "",
+        *_sh("git cat-file -p \"$(sed -n 's/^Registry: .* //p' tag.raw)\"",
+             indent="   "), "",
+        _wrap("Find the signer (the record's `Signer-Id`) and check that "
+              "they held the record's `Role` for this kind of document on "
+              "the date signed.", "   "), "",
+        _wrap("These steps do not check each document as a whole (that "
+              "every required role signed, the separation of duties, the "
+              "Approvals table), nor that the registry version itself was "
+              "approved.  The verifier checks those."), ""]
     return "\n".join(lines)

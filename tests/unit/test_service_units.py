@@ -134,6 +134,9 @@ def test_with_no_repositories_yet_it_only_enrols(tmp_path, capsys):
     assert main(["--config", str(path), "audit-report", "--pr", "1",
                  "-o", str(tmp_path / "pack")]) == 2
     assert "no repositories are configured yet" in capsys.readouterr().err
+    assert main(["--config", str(path), "export", str(tmp_path / "a")]) == 1
+    assert "no repositories are configured yet" in capsys.readouterr().err
+    assert not (tmp_path / "a").exists()
     conn = db.connect(cfg.db_path)
     audit.append(conn, "identify", forge_user_id=9, username="bob")
     svc = SimpleNamespace(cfg=cfg, mirrors={})

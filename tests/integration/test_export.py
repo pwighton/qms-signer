@@ -63,7 +63,7 @@ def test_what_the_archive_holds(archive):
     # The verifier only: not the web service, nor PyYAML's compiled part.
     assert not any("service" in f or f.endswith(".so") for f in files
                    if f.startswith("software/"))
-    assert "no container image was included" in (
+    assert "- No container image was included." in (
         archive / "README.md").read_text()
     # The released file, not a rendering of it.
     released_text = (archive / f"{repo}/documents/{SOP_002}").read_text()
@@ -73,6 +73,14 @@ def test_what_the_archive_holds(archive):
 def test_the_archive_checks_out_and_a_changed_byte_shows(archive):
     roots = (archive / f"repos/{REPO_DIR}/tsa-roots.pem").read_bytes()
     assert export.check(archive, roots) == []
+    # README.md's commands, as written.
+    readme = (archive / "README.md").read_text()
+    script = "set -e\n" + "".join(re.findall(r"```sh\n(.*?)```", readme,
+                                              re.S))
+    run = subprocess.run(["bash", "-c", script], cwd=archive,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == "Verification: OK\n"
     subprocess.run(["git", "bundle", "verify", "--quiet",
                     str(archive / f"repos/{REPO_DIR}/repo.bundle")],
                    check=True)
@@ -108,6 +116,8 @@ def test_the_archived_verifier_runs_without_installing_anything(archive,
 
 def test_verify_md_checks_a_signature_step_by_step(archive):
     text = (archive / "VERIFY.md").read_text()
+    assert "There are two ways to check the signatures" in text
+    assert "container image" not in text
     by_hand = text.split("## By hand", 1)[1]
     script = "set -e\n" + "\n".join(re.findall(r"```sh\n(.*?)```", by_hand,
                                                re.S))
@@ -133,7 +143,9 @@ def test_a_container_image_can_be_included(released, tmp_path):
     out = export.make(released.svc, released.svc.connect(),
                       tmp_path / "out", image=image)
     assert (out / "software/qms-signer-image.tar").is_file()
-    assert f"`qms-signer:0.1.0` (sha256:{'ab' * 32})" in (
-        out / "README.md").read_text()
-    assert "docker load -i software/qms-signer-image.tar" in (
-        out / "VERIFY.md").read_text()
+    readme = " ".join((out / "README.md").read_text().split())
+    assert f"`qms-signer:0.1.0` (sha256:{'ab' * 32})" in readme
+    text = (out / "VERIFY.md").read_text()
+    assert "There are three ways to check the signatures" in text
+    assert "## With the archived container image" in text
+    assert "docker load -i software/qms-signer-image.tar" in text
