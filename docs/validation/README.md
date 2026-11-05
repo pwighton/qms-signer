@@ -21,7 +21,7 @@ qms-signer can supply are filled in; what only the institute can know
 **The order.**  qms-signer is first validated once the signers are
 enrolled and the genesis record is signed, and before the first real
 signature.  SOP-004 is not yet in effect then, because the QMS is
-released with it; so the director and QA approve this plan as a
+released with it; so the System Owner and QA approve this plan as a
 stand-alone plan that follows SOP-004 as drafted, and after the first
 release QA records that the validation meets the now-effective
 SOP-004.

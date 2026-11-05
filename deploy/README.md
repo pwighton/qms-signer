@@ -553,8 +553,9 @@ The worker, without being asked:
   the report;
 - backs itself up (`[backup]`), daily.
 
-Each of the last three emails QA if it fails, and tries again after its
-interval.  The anchor and the settings check start once Part 2 has added
+A failed backup or settings check emails QA and is tried again after its
+interval; an anchor that cannot be made is logged and tried again at the
+next check.  The anchor and the settings check start once Part 2 has added
 a repository; backups start at once.
 
 ### Commands

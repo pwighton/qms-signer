@@ -11,6 +11,8 @@ the operations and audit tools.  What the institution's login system must
 do, and how each requirement is checked:
 `docs/login-system-requirements.md`.  Installing on a server:
 `deploy/README.md`.  Validating under SOP-004: `docs/validation/`.
+Work instruction templates for an institute using the obs-qms SOPs:
+`docs/work-instructions/` (W1, drafts awaiting review).
 
 ## Setup
 

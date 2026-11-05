@@ -761,8 +761,9 @@ is `deploy/config.example.toml`).  Secrets are in separate files.
   manifest timestamped by the TSA.  No archive is written if the TSA
   cannot be reached.
 
-Housekeeping that fails is recorded, emailed to QA, and tried again after
-its interval.
+A backup or settings check that fails is recorded, emailed to QA, and
+tried again after its interval.  An anchor that cannot be made is logged
+and tried again at each check, without an email.
 
 ## 12. Forgejo settings required
 
