@@ -69,6 +69,7 @@ def cmd_check_config(args, cfg):
               f"{rc.pins.genesis_commit[:12]}; the bot {cfg.bot_user} can "
               f"{'write' if perms.get('push') else 'NOT write'}")
         ok = ok and bool(perms.get("push"))
+        ok = _check_login_systems(svc, full) and ok
     if cfg.auth.oidc:
         from ..service.auth.base import AuthFailure
         from ..service.auth.oidc import Provider
@@ -92,6 +93,38 @@ def cmd_check_config(args, cfg):
     ok = _check_housekeeping(cfg) and ok
     print("ok" if ok else "problems found")
     return 0 if ok else 1
+
+
+def _check_login_systems(svc, full):
+    """Each institution login configured here is named in the
+    `login_systems` of the policy in force, or its signatures would not
+    count."""
+    from ..core.errors import QmsError
+    from ..service.auth.base import policy_login_system
+    from ..service.reconcile import load_trusted
+    cfg, mirror = svc.cfg, svc.mirrors[full]
+    try:
+        with mirror.lock():
+            mirror.fetch_branch()
+            mirror.sync_tags()
+            _, config, errors = load_trusted(mirror.repo, mirror.branch_ref,
+                                             mirror.cfg.pins)
+    except QmsError as e:
+        config, errors = None, [str(e)]
+    if config is None:
+        print(f"problem: {full}: the policy in force could not be read: "
+              + "; ".join(errors))
+        return False
+    ok = True
+    for method, on in (("oidc", cfg.auth.oidc), ("saml", cfg.auth.saml)):
+        if on and method in config.policy.methods_allowed and (
+                policy_login_system(cfg.auth, config.policy, method) is None):
+            print(f"problem: {full}: the policy's login_systems does not "
+                  f"name the {method.upper()} login system configured here "
+                  "(the issuer or entity ID, and the name it knows "
+                  "qms-signer by, must be the same in both)")
+            ok = False
+    return ok
 
 
 def _check_housekeeping(cfg):

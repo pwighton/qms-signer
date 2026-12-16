@@ -85,3 +85,17 @@ def unlock(conn, username, by):
     conn.execute("DELETE FROM failures WHERE forge_user_id = ?", (uid,))
     audit.append(conn, "unlock", forge_user_id=uid, username=username, by=by)
     return True
+
+
+def policy_login_system(auth_cfg, policy, method):
+    """The entry of the policy's `login_systems` that names the login system
+    this service is configured to use for a method, or None.  Signatures
+    made with a login system the policy does not name would not count."""
+    if method == "oidc" and auth_cfg.oidc:
+        ls = policy.login_system("oidc", auth_cfg.oidc.issuer)
+        return ls if ls and ls.audience == auth_cfg.oidc.client_id else None
+    if method == "saml" and auth_cfg.saml:
+        ls = policy.login_system("saml", auth_cfg.saml.idp_entity_id)
+        return ls if ls and ls.audience == auth_cfg.saml.sp_entity_id \
+            else None
+    return None

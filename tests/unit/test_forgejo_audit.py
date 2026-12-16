@@ -19,7 +19,7 @@ GOOD = {
         "permission": "write"},
     f"/repos/{REPO}/tag_protections": [
         {"name_pattern": p, "whitelist_usernames": ["qms-bot"]}
-        for p in ("sig/*", "ts/*", "audit/*")],
+        for p in ("sig/*", "ts/*", "ev/*", "audit/*")],
     f"/repos/{REPO}/branch_protections": [
         {"rule_name": "main", "enable_push": False,
          "enable_status_check": True,

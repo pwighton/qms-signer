@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from joserfc.jwk import RSAKey
 
+from qms_signer.core import loginevidence
 from qms_signer.service import audit, evidence, intents
 from qms_signer.service.app import create_app
 from qms_signer.service.config import Auth, Oidc
@@ -90,6 +91,23 @@ def test_the_login_request_forces_a_fresh_login_for_this_intent(site):
     assert q["redirect_uri"] == "http://signer.test/auth/oidc/callback"
 
 
+def test_a_login_system_the_policy_does_not_name_is_not_offered(site):
+    """Its signatures would not count, so the method is left out."""
+    from qms_signer.core.policy import parse_policy
+    from qms_signer.service.app import available_methods
+    from tests.support.demo import POLICY
+
+    def offered(login_systems):
+        policy = parse_policy(dump_yaml({**POLICY,
+                                         "login_systems": login_systems}))
+        return available_methods(site.cfg, policy)
+    named = {"method": "oidc", "issuer": ISS, "client_id": CLIENT_ID}
+    assert offered([named]) == ["oidc"]
+    assert offered([]) == []
+    assert offered([{**named, "issuer": "https://elsewhere.test"}]) == []
+    assert offered([{**named, "client_id": "another-application"}]) == []
+
+
 # --- a good login -----------------------------------------------------------
 
 def test_bob_signs_with_the_institution_login(site):
@@ -109,6 +127,15 @@ def test_bob_signs_with_the_institution_login(site):
     assert kept["jwks"]["keys"][0]["kid"] == "k1"
     path = evidence.path_for(h.cfg.state_dir, "oidc", digest)
     assert oct(path.stat().st_mode & 0o777) == "0o600"
+    # The reply and the intent are in the repository too, under ev/<hash>.
+    assert h.remote_git("tag", "-l", "ev/*") == f"ev/{digest}"
+    ev = loginevidence.parse(
+        h.remote_git("cat-file", "blob", f"ev/{digest}").encode())
+    assert (ev.method, ev.reply, ev.request) == ("oidc", raw, None)
+    assert ev.intent_id == intent_id
+    assert f"\nIntent: {intent_id}; batch=1/1\n" in message
+    [item] = ev.intent_record()["items"]
+    assert (item["document"], item["role"]) == ("SOP-002", "Approver")
     events = [e["event"] for e in audit.entries(h.svc.connect())]
     assert events == ["intent", "reauth.ok", "signature.created"]
     assert h.check(1).signed == 1

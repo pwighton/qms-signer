@@ -60,6 +60,11 @@ POLICY = {
     "one_row_per_person": False,
     "methods_allowed": ["oidc", "saml", "forgejo"],
     "max_tsa_skew_s": 120,
+    "login_systems": [
+        {"method": "oidc", "issuer": ISS, "client_id": "qms-signer-oidc"},
+        {"method": "saml", "entity_id": ISS,
+         "metadata_url": f"{ISS}/protocol/saml/descriptor",
+         "sp_entity_id": "qms-signer-saml"}],
 }
 
 

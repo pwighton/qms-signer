@@ -10,7 +10,11 @@ anything has changed, nothing is signed.
 
 Then, for each row: write the signature record, sign it with the service's
 key, store it as a tag object on the canonical form, have the TSA timestamp
-the tag, and store the token in a second tag object.  All the tags are
+the tag, and store the token in a second tag object.  For a login by OIDC or
+SAML, the login system's reply and the intent go into the repository too, as
+one login evidence object under `ev/<SHA-256 of the reply>`
+(core/loginevidence.py), which each record's Auth-Evidence names.  All the
+tags are
 pushed to Forgejo in one atomic push, by object ID; the mirror's own refs
 are created only once Forgejo has them, so a refused push leaves nothing
 behind.  If the push fails, Forgejo is asked whether the tags arrived,
@@ -24,12 +28,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .. import __version__
-from ..core import sshsig, tsa
+from ..core import loginevidence, sshsig, tsa
 from ..core.errors import QmsError, ToolError
 from ..core.tagformat import (SignatureRecord, SigTagName, build_tag_payload,
                               format_message, format_token_message)
 from ..core.verify import Verifier, assets_at
-from . import audit
+from . import audit, evidence, intents
+from .auth.base import policy_login_system
 from .ceremony import CannotSign, plan
 from .reconcile import evaluate_pull
 
@@ -186,6 +191,22 @@ def apply(svc, conn, intent, now=None):
             raise ApplyError("the service's key is not in "
                              ".qms/allowed_signers")
         rec_in = intent.record
+        ev_data = ev_tag = None
+        if auth["method"] in loginevidence.METHODS:
+            if policy_login_system(cfg.auth, config.policy,
+                                   auth["method"]) is None:
+                raise ApplyError("the policy's login_systems does not name "
+                                 "the login system you used; nothing was "
+                                 "signed")
+            text = intents.canonical(rec_in)
+            if loginevidence.sha256_hex(text) != intent.id:
+                raise ApplyError("the intent's record does not match its ID")
+            try:
+                ev_data, ev_tag = evidence.repository_object(
+                    cfg.state_dir, text, auth)
+            except (OSError, ValueError, KeyError, QmsError) as e:
+                raise ApplyError("the login system's reply is not in the "
+                                 f"evidence store ({e})") from None
         rc = cfg.repos[rec_in["repo"]]
         head = rec_in["head"]
         branch_commit = repo.rev_parse_commit(mirror.branch_ref)
@@ -241,6 +262,12 @@ def apply(svc, conn, intent, now=None):
             made.append((name, sig_oid, ts_oid, gen_time, item, ds, assets))
 
         refs = {}
+        if ev_tag:
+            # One object per login, whichever rows it signed.
+            payload = build_tag_payload(
+                repo.write_blob(ev_data), "blob", ev_tag, cfg.signing.tagger,
+                datetime.now(timezone.utc), "QMS-Login-Evidence: 1\n")
+            refs[f"refs/tags/{ev_tag}"] = repo.mktag(payload)
         for name, sig_oid, ts_oid, *_ in made:
             refs[f"refs/tags/{name.sig}"] = sig_oid
             refs[f"refs/tags/{name.ts}"] = ts_oid

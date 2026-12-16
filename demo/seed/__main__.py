@@ -272,7 +272,13 @@ def push_repository(s, ids, pub_key, today):
     else:
         files = {
             "README.md": README,
-            ".qms/policy.yaml": dump(POLICY),
+            ".qms/policy.yaml": dump({**POLICY, "login_systems": [
+                {"method": "oidc", "issuer": s.issuer,
+                 "client_id": "qms-signer-oidc"},
+                {"method": "saml", "entity_id": s.issuer,
+                 "metadata_url":
+                     f"{s.issuer}/protocol/saml/descriptor",
+                 "sp_entity_id": "qms-signer-saml"}]}),
             ".qms/signers.yaml": dump(registry(ids, s, today)),
             ".qms/allowed_signers":
                 f'qms-signing-service namespaces="git",valid-after='
@@ -336,7 +342,7 @@ def protect(api):
     base = f"/repos/{ORG}/{REPO}"
     have = {t["name_pattern"] for t in api.call("GET",
                                                 f"{base}/tag_protections")}
-    for pattern in ("sig/*", "ts/*", "audit/*"):
+    for pattern in ("sig/*", "ts/*", "ev/*", "audit/*"):
         if pattern not in have:
             api.call("POST", f"{base}/tag_protections", {
                 "name_pattern": pattern, "whitelist_usernames": [BOT]})
@@ -359,7 +365,7 @@ def protect(api):
         "allow_fast_forward_only_merge": False,
         "default_merge_style": "merge",
         "default_delete_branch_after_merge": True})
-    log("protected sig/*, ts/*, audit/* (only the bot) and main (status "
+    log("protected sig/*, ts/*, ev/*, audit/* (only the bot) and main (status "
         "qms/signatures, up to date, only qa merges); merge styles: merge "
         "commit, rebase then merge commit, squash; branches are deleted "
         "after merge by default")

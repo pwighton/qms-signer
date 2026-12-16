@@ -1,6 +1,7 @@
 """The audit pack (audit_pack.py): the signatures in scope with their login
 evidence checked again, the whole log's chain, and the extract."""
 
+import dataclasses
 import json
 import re
 
@@ -11,6 +12,11 @@ from qms_signer.service import audit, audit_pack, evidence
 from tests.integration.test_service_oidc import SUB, sign_with  # noqa: F401
 from tests.integration.test_service_oidc import site  # noqa: F401
 from tests.support.service import FULL
+
+
+def check(h, record):
+    return audit_pack.check_evidence(h.svc.mirrors[FULL].repo,
+                                     h.cfg.state_dir, record)
 
 
 def pack_for(h, **sel):
@@ -29,7 +35,7 @@ def test_a_signing_by_oidc_checks_out_in_the_pack(site, tmp_path):
     assert "verified against the provider's keys as stored" in detail
     # The provider rotates its keys: the stored ones still check the token.
     h.idp.key = RSAKey.generate_key(2048, parameters={"kid": "k2"})
-    assert audit_pack.check_evidence(h.cfg.state_dir, s.record)[0] == "OK"
+    assert check(h, s.record)[0] == "OK"
     events = [e["event"] for e in pack.entries]
     assert events == ["intent", "reauth.ok", "signature.created"]
     paths = audit_pack.write(h.svc, pack, tmp_path / "pack")
@@ -42,20 +48,45 @@ def test_a_signing_by_oidc_checks_out_in_the_pack(site, tmp_path):
     assert len(paths[1].read_text().splitlines()) == 4  # a header, 3 rows
 
 
-def test_a_reply_that_does_not_match_is_a_problem(site):
+def test_the_reply_is_read_from_the_repository(site):
     h = site
     sign_with(h)
     [s] = pack_for(h, doc="SOP-002").signatures
     hexd = s.record.auth_evidence.removeprefix("sha256:")
+    # The server's copy of the reply no longer matters...
     path = evidence.path_for(h.cfg.state_dir, "oidc", hexd)
     stored = json.loads(path.read_text())
     stored["reply"] = stored["reply"][:-2] + "AA"
     path.write_text(json.dumps(stored))
-    assert audit_pack.check_evidence(h.cfg.state_dir, s.record) == (
-        "PROBLEM", "the stored reply does not match Auth-Evidence")
+    assert check(h, s.record)[0] == "OK"
+    # ... but its copy of the login system's keys still does, for now.
     path.unlink()
-    assert audit_pack.check_evidence(h.cfg.state_dir, s.record)[0] == \
-        "PROBLEM"
+    status, detail = check(h, s.record)
+    assert status == "PROBLEM" and "keys" in detail
+
+
+def test_a_signature_without_its_evidence_object_is_a_problem(site):
+    h = site
+    sign_with(h)
+    [s] = pack_for(h, doc="SOP-002").signatures
+    hexd = s.record.auth_evidence.removeprefix("sha256:")
+    h.svc.mirrors[FULL].repo.run("update-ref", "-d", f"refs/tags/ev/{hexd}")
+    status, detail = check(h, s.record)
+    assert status == "PROBLEM"
+    assert f"ev/{hexd} is not in the repository" in detail
+
+
+def test_a_reply_for_one_document_cannot_back_another(site):
+    """A genuine reply names its intent, and the intent lists what was
+    signed: a record for other content that points to it is refused."""
+    h = site
+    sign_with(h)
+    [s] = pack_for(h, doc="SOP-002").signatures
+    for changes in ({"document": "SOP-003"}, {"blob": "0" * 40},
+                    {"role": "QA Representative"}, {"signer_id": "p-carol"}):
+        forged = dataclasses.replace(s.record, **changes)
+        status, detail = check(h, forged)
+        assert status == "PROBLEM" and "its intent" in detail, detail
 
 
 def test_the_whole_chain_is_checked_and_others_failures_left_out(site):

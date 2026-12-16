@@ -437,9 +437,9 @@ In the repository's *Settings*:
      of a pull request on the controlled branch itself;
    - default merge style: *Create merge commit*;
    - *Delete pull request branch after merge by default*: on.
-2. **Tags**, *Tag protection*: three rules, for the tag patterns `sig/*`,
-   `ts/*` and `audit/*`, each with `qms-bot` as the only allowed user.
-   Nobody else can then make, move or delete the signature tags.
+2. **Tags**, *Tag protection*: four rules, for the tag patterns `sig/*`,
+   `ts/*`, `ev/*` and `audit/*`, each with `qms-bot` as the only allowed
+   user.  Nobody else can then make, move or delete the signature tags.
 3. **Branches**, *Add new rule*, for `main`:
    - *Disable push*;
    - *Enable status check*, with the pattern `qms/signatures`;

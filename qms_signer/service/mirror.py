@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 from ..core.errors import ToolError
 from ..core.gitio import Repo
 
-# Signature and timestamp tags, and the audit log's anchors: all kept by
-# the mirror, checked for and pushed back if deleted.
-SIGNATURE_PREFIXES = ("refs/tags/sig/", "refs/tags/ts/", "refs/tags/audit/")
+# Signature and timestamp tags, login evidence, and the audit log's
+# anchors: all kept by the mirror, checked for and pushed back if deleted.
+SIGNATURE_PREFIXES = ("refs/tags/sig/", "refs/tags/ts/", "refs/tags/ev/",
+                      "refs/tags/audit/")
 
 
 @dataclass

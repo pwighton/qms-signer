@@ -114,6 +114,8 @@ def test_bob_signs_as_approver(site):
     blob = h.demo.repo.hash_blob(blob.canonical)
     assert tags == [f"sig/SOP-002/{blob}/approver/p-bob",
                     f"ts/SOP-002/{blob}/approver/p-bob"]
+    # The Forgejo password has no reply from a third party to keep.
+    assert h.remote_git("tag", "-l", "ev/*") == ""
     # The worker counts it.
     state = h.check(1)
     assert state.signed == 1

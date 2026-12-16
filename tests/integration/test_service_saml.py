@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from qms_signer.core import loginevidence
 from qms_signer.service import audit, evidence, intents
 from qms_signer.service.app import create_app
 from qms_signer.service.auth.base import AuthFailure
@@ -137,6 +138,15 @@ def test_bob_signs_with_saml(site):
     assert stored["idp_metadata"] == h.idp.metadata
     assert stored["intent"] == intent_id
     assert stored["request_id"].startswith(f"_{intent_id}-")
+    # The Response and the intent are in the repository too, with what is
+    # needed to check the Response against its request.
+    ev = loginevidence.parse(
+        h.remote_git("cat-file", "blob", f"ev/{digest}").encode())
+    assert (ev.method, ev.reply) == ("saml", stored["reply"])
+    assert ev.intent_id == intent_id
+    assert ev.request == {"id": stored["request_id"],
+                          "sp_entity_id": SP_ENTITY_ID,
+                          "acs_url": "http://signer.test/auth/saml/acs"}
     events = [e["event"] for e in audit.entries(h.svc.connect())]
     assert events == ["intent", "reauth.ok", "signature.created"]
 

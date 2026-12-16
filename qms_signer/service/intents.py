@@ -41,7 +41,8 @@ class Intent:
         return self.record["items"]
 
 
-def _canonical(record):
+def canonical(record):
+    """The exact text whose SHA-256 is the intent's ID."""
     return json.dumps(record, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True)
 
@@ -68,10 +69,10 @@ def create(conn, ttl_s, *, person, pull, branch_commit, items, methods):
         "items": items,
         "methods": methods,
     }
-    intent_id = hashlib.sha256(_canonical(record).encode()).hexdigest()
+    intent_id = hashlib.sha256(canonical(record).encode()).hexdigest()
     conn.execute("INSERT INTO intents (id, forge_user_id, record, created, "
                  "expires, state) VALUES (?, ?, ?, ?, ?, 'new')",
-                 (intent_id, person.forge_user_id, _canonical(record), now,
+                 (intent_id, person.forge_user_id, canonical(record), now,
                   now + ttl_s))
     audit.append(conn, "intent", intent=intent_id, person=person.id,
                  repo=pull.full_name, pull=pull.number, head=pull.head,

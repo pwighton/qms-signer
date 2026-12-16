@@ -21,7 +21,6 @@ logins are left out unless they fall within the selection.
 
 import base64
 import csv
-import hashlib
 import io
 import json
 from dataclasses import dataclass, field
@@ -30,7 +29,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..core import report as sig_report
-from ..core import sshsig
+from ..core import loginevidence, sshsig
 from ..core.errors import FormatError, QmsError, ToolError
 from ..core.report import md
 from ..core.tagformat import parse_message, parse_tag_object, format_time
@@ -166,18 +165,29 @@ def _check_saml(stored, rec, saml_cfg):
                    "the provider's metadata as stored")
 
 
-def check_evidence(state_dir, rec, saml_cfg=None):
-    """(OK | PROBLEM | NONE, what was found) for one signature's login."""
+def check_evidence(repo, state_dir, rec, saml_cfg=None):
+    """(OK | PROBLEM | NONE, what was found) for one signature's login.
+
+    The reply and the intent are read from the repository's login evidence
+    object; the login system's keys, for now, from the evidence store."""
     if rec.auth_method == "forgejo":
         return "NONE", ("Forgejo password: no evidence from a third party "
                         f"({rec.auth_evidence})")
     hexd = rec.auth_evidence.removeprefix("sha256:")
     try:
+        ev = loginevidence.load(repo, hexd)
+    except FormatError as e:
+        return "PROBLEM", f"no login evidence in the repository: {e}"
+    wrong = loginevidence.covers(ev, rec)
+    if wrong:
+        return "PROBLEM", "the login evidence: " + "; ".join(wrong)
+    try:
         stored = evidence.load(state_dir, rec.auth_method, hexd)
     except (OSError, ValueError):
-        return "PROBLEM", f"no stored reply for {rec.auth_evidence}"
-    if hashlib.sha256(stored["reply"].encode()).hexdigest() != hexd:
-        return "PROBLEM", "the stored reply does not match Auth-Evidence"
+        return "PROBLEM", ("the login system's keys for "
+                           f"{rec.auth_evidence} are not in the evidence "
+                           "store")
+    stored["reply"] = ev.reply
     try:
         if rec.auth_method == "oidc":
             wrong, what = _check_oidc(stored, rec)
@@ -187,8 +197,8 @@ def check_evidence(state_dir, rec, saml_cfg=None):
         return "PROBLEM", f"the stored reply does not verify: {e}"
     if wrong:
         return "PROBLEM", "; ".join(wrong)
-    return "OK", what + "; matches Auth-Evidence, the intent, the person " \
-        "and the login time"
+    return "OK", what + "; matches Auth-Evidence, the intent (which lists " \
+        "this document, content and role), the person and the login time"
 
 
 # --- the audit-log extract --------------------------------------------------
@@ -239,8 +249,8 @@ def build(svc, conn, full_name, sel, anchors, anchor_notes=()):
     pack = Pack(sel, full_name)
     pack.signatures = select_signatures(mirror.repo, full_name, sel)
     for s in pack.signatures:
-        s.evidence = check_evidence(svc.cfg.state_dir, s.record,
-                                    svc.cfg.auth.saml)
+        s.evidence = check_evidence(mirror.repo, svc.cfg.state_dir,
+                                    s.record, svc.cfg.auth.saml)
     person_forge_id = None
     if sel.person:
         from .reconcile import load_trusted

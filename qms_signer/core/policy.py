@@ -134,6 +134,19 @@ def _glob_regex(pattern):
     return re.compile("".join(out))
 
 
+@dataclass(frozen=True)
+class LoginSystem:
+    """A login system the institute trusts to identify its signers: the
+    issuer of the replies, and the name it knows qms-signer by, so that a
+    reply made out to another application does not count.  OIDC states
+    `issuer` and `client_id`; SAML `entity_id`, `metadata_url` and
+    `sp_entity_id`."""
+    method: str
+    issuer: str  # the OIDC issuer, or the SAML entity ID
+    audience: str  # the OIDC client ID, or the service's SAML entity ID
+    metadata_url: str | None = None  # SAML only
+
+
 @dataclass
 class Policy:
     kinds: dict[str, Kind]
@@ -143,8 +156,16 @@ class Policy:
     one_row_per_person: bool
     methods_allowed: tuple[str, ...]
     max_tsa_skew_s: int
+    login_systems: tuple[LoginSystem, ...] = ()
     _globs: dict[str, list[re.Pattern]] = field(default_factory=dict,
                                                repr=False)
+
+    def login_system(self, method, issuer):
+        """The login system named for a method and issuer, or None."""
+        for ls in self.login_systems:
+            if (ls.method, ls.issuer) == (method, issuer):
+                return ls
+        return None
 
     def role_by_slug(self, slug):
         for role in self.roles.values():
@@ -181,7 +202,7 @@ def parse_policy(data):
     doc = load_yaml(data, "policy.yaml")
     _keys(doc, ["version", "kinds", "roles", "min_roles"],
           ["separation_of_duties", "one_row_per_person", "methods_allowed",
-           "max_tsa_skew_s"], "policy.yaml")
+           "max_tsa_skew_s", "login_systems"], "policy.yaml")
     if doc["version"] != 1:
         raise PolicyError("policy.yaml: unsupported version")
 
@@ -258,7 +279,38 @@ def parse_policy(data):
     if not isinstance(skew, int) or isinstance(skew, bool) or skew < 1:
         raise PolicyError("max_tsa_skew_s: expected a positive integer")
 
-    return Policy(kinds, roles, min_roles, separation, one_row, methods, skew)
+    return Policy(kinds, roles, min_roles, separation, one_row, methods, skew,
+                  _login_systems(doc.get("login_systems", [])))
+
+
+_LOGIN_KEYS = {"oidc": ("issuer", "client_id"),
+               "saml": ("entity_id", "metadata_url", "sp_entity_id")}
+_HTTP_URL = re.compile(r"https?://[^\s/]+(/\S*)?")
+
+
+def _login_systems(specs):
+    found = []
+    for i, spec in enumerate(_list(specs, "login_systems")):
+        what = f"login_systems[{i}]"
+        method = spec.get("method") if isinstance(spec, dict) else None
+        if method not in _LOGIN_KEYS:
+            raise PolicyError(f"{what}.method: choose from "
+                              f"{tuple(_LOGIN_KEYS)}")
+        _keys(spec, ["method", *_LOGIN_KEYS[method]], [], what)
+        values = {k: _str(spec[k], f"{what}.{k}") for k in _LOGIN_KEYS[method]}
+        if method == "oidc":
+            _str(values["issuer"], f"{what}.issuer", _HTTP_URL)
+            ls = LoginSystem("oidc", values["issuer"].rstrip("/"),
+                             values["client_id"])
+        else:
+            _str(values["metadata_url"], f"{what}.metadata_url", _HTTP_URL)
+            ls = LoginSystem("saml", values["entity_id"],
+                             values["sp_entity_id"], values["metadata_url"])
+        if any((ls.method, ls.issuer) == (o.method, o.issuer) for o in found):
+            raise PolicyError(f"{what}: {ls.issuer} is named twice for "
+                              f"{method}")
+        found.append(ls)
+    return tuple(found)
 
 
 # --- signer registry --------------------------------------------------------

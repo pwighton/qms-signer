@@ -64,10 +64,39 @@ def test_duplicate_keys_are_rejected():
     ({"methods_allowed": ["password"]}, "methods_allowed"),
     ({"max_tsa_skew_s": 0}, "positive"),
     ({"roles": POLICY["roles"] + [POLICY["roles"][0]]}, "repeated"),
+    ({"login_systems": {}}, "expected a list"),
+    ({"login_systems": [{"method": "forgejo"}]}, "method"),
+    ({"login_systems": [{"method": "oidc", "issuer": "https://a.test"}]},
+     "missing keys"),
+    ({"login_systems": [{"method": "oidc", "issuer": "a.test",
+                         "client_id": "x"}]}, "not allowed"),
+    ({"login_systems": [{"method": "oidc", "issuer": "https://a.test",
+                         "client_id": "x", "client_secret": "y"}]},
+     "unknown keys"),
+    ({"login_systems": [{"method": "oidc", "issuer": "https://a.test",
+                         "client_id": "x"}] * 2}, "named twice"),
+    ({"login_systems": [{"method": "saml", "entity_id": "idp",
+                         "metadata_url": "idp/metadata",
+                         "sp_entity_id": "sp"}]}, "not allowed"),
 ])
 def test_policy_errors(changes, error):
     with pytest.raises(PolicyError, match=error):
         policy(**changes)
+
+
+def test_login_systems_name_the_issuer_and_the_service():
+    p = policy()
+    oidc = p.login_system("oidc", ISS)
+    assert (oidc.audience, oidc.metadata_url) == ("qms-signer-oidc", None)
+    saml = p.login_system("saml", ISS)
+    assert (saml.audience, saml.metadata_url) == (
+        "qms-signer-saml", f"{ISS}/protocol/saml/descriptor")
+    assert p.login_system("oidc", "https://elsewhere.test") is None
+    assert policy(login_systems=[]).login_systems == ()
+    # A trailing slash on the issuer is not part of its name.
+    p = policy(login_systems=[{"method": "oidc", "issuer": ISS + "/",
+                               "client_id": "x"}])
+    assert p.login_system("oidc", ISS).audience == "x"
 
 
 def test_a_path_in_two_kinds_is_an_error():

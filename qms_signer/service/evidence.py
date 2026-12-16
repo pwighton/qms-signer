@@ -45,3 +45,18 @@ def save(state_dir, method, raw, **context):
 
 def load(state_dir, method, hexdigest):
     return json.loads(path_for(state_dir, method, hexdigest).read_text())
+
+
+def repository_object(state_dir, intent_text, auth):
+    """The login evidence object for the repository (core/loginevidence.py)
+    for a login whose reply is in the store: its bytes, and its tag name."""
+    from ..core import loginevidence
+    method = auth["method"]
+    stored = load(state_dir, method, auth["evidence"].removeprefix("sha256:"))
+    request = None
+    if method == "saml":
+        request = {"id": stored["request_id"],
+                   "sp_entity_id": stored["sp_entity_id"],
+                   "acs_url": stored["acs_url"]}
+    data = loginevidence.build(method, stored["reply"], intent_text, request)
+    return data, loginevidence.parse(data).tag

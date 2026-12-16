@@ -23,7 +23,7 @@ from .forgejo import Forgejo, ForgejoError
 log = logging.getLogger(__name__)
 
 OK, PROBLEM, BY_HAND, INFO = "OK", "PROBLEM", "CHECK BY HAND", "INFO"
-PROTECTED_TAGS = ("sig/*", "ts/*", "audit/*")
+PROTECTED_TAGS = ("sig/*", "ts/*", "ev/*", "audit/*")
 HOOK_EVENTS = {"push", "pull_request", "pull_request_sync"}
 MAX_CLOCK_S = 60
 

@@ -771,8 +771,8 @@ and tried again at each check, without an email.
 2. The bot account is not an administrator, has write access to the
    repositories qms-signer looks after only, and a token with the scopes
    `write:repository` and `write:issue`.
-3. Tags `sig/*`, `ts/*` and `audit/*` are protected, with the bot as the
-   only account allowed.
+3. Tags `sig/*`, `ts/*`, `ev/*` and `audit/*` are protected, with the bot
+   as the only account allowed.
 4. Branch protection on `main`: no push, the status `qms/signatures`
    required, merging blocked while the branch is outdated, applied to
    administrators; optionally a merge allowlist.

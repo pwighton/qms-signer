@@ -55,10 +55,14 @@ METHOD_NAMES = {"forgejo": "Forgejo password", "oidc": "Login (OIDC)",
 
 def available_methods(cfg, policy, person=None):
     """Methods switched on here, allowed by the policy, implemented, and,
-    for the institution login, set up for this person in the registry."""
+    for the institution login, named in the policy's `login_systems` and
+    set up for this person in the registry."""
     methods = []
     for m in IMPLEMENTED:
         if m not in cfg.auth.enabled or m not in policy.methods_allowed:
+            continue
+        if m != "forgejo" and auth_base.policy_login_system(
+                cfg.auth, policy, m) is None:
             continue
         if m == "oidc" and person is not None and not any(
                 dict(i).get("method") == "oidc"

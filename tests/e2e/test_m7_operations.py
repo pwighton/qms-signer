@@ -3,6 +3,8 @@ name order): the Forgejo settings check against the real Forgejo, the
 audit-log anchor, the audit pack with Keycloak's stored OIDC and SAML
 replies checked again, and the archive."""
 
+import hashlib
+import json
 import re
 import secrets
 import subprocess
@@ -74,6 +76,18 @@ def test_the_archive_checks_out_and_its_verifier_runs(tmp_path):
                            "--format=%(refname)", "refs/pull/"],
                           capture_output=True, text=True).stdout
     assert "refs/pull/1/head" in refs  # each pull request's commits
+    # The login evidence travels with the repository: each object holds
+    # the reply its name is the SHA-256 of.
+    names = subprocess.run(["git", "--git-dir", str(clone), "tag", "-l",
+                            "ev/*"], capture_output=True,
+                           text=True).stdout.split()
+    assert names
+    for name in names:
+        ev = json.loads(subprocess.run(
+            ["git", "--git-dir", str(clone), "cat-file", "blob", name],
+            capture_output=True, text=True, check=True).stdout)
+        assert hashlib.sha256(ev["reply"].encode()).hexdigest() == (
+            name.removeprefix("ev/"))
     run = subprocess.run(
         [sys.executable, "-S", "-m", "qms_signer.cli.verify_main",
          "--repo", str(clone),
