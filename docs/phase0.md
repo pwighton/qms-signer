@@ -42,6 +42,15 @@ Notes:
 - Forgejo v17.0.0 (2026-10-15) is a day too new.  v16.0.7 (2026-10-26)
   fixes security issues in Actions and in the package registry; the demo
   turns both off.
+- **Forgejo moved to 17.0.2 on 2026-12-16** (released 2026-11-18, the
+  newest release at least two weeks old).  M8 needs Actions, and the 16
+  series has had no release since 16.0.7.  On 17.0.2,
+  `spike/forgejo_facts.py` reports no failures, the tests pass (385, and
+  the 22 end-to-end tests against the native demo), and
+  `spike/forgejo_actions.py` passes with forgejo-runner 13.3.0 (released
+  2026-12-01).  The compose image is
+  `codeberg.org/forgejo/forgejo:17.0.2-rootless`, pinned by digest in
+  `demo/.env`; it has not been run in the sandbox.
 - Downloads are in `~/.local/opt/<name>-<version>/`, the archives in
   `~/.local/opt/downloads/`.
 - Python packages were installed at their latest versions for the spike.

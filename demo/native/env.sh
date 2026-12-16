@@ -9,7 +9,7 @@ export QMS_NATIVE_STATE=${QMS_NATIVE_STATE:-$here/state}
 
 # The pinned components, downloaded in Phase 0 (docs/phase0.md).
 opt=${QMS_OPT:-$HOME/.local/opt}
-export FORGEJO_BIN=$opt/forgejo-16.0.6/forgejo
+export FORGEJO_BIN=$opt/forgejo-17.0.2/forgejo
 export KEYCLOAK_HOME=$opt/keycloak-26.8.1
 export JAVA_HOME=$opt/jdk-25.0.4.1+1
 export TSA_BIN=$opt/timestamp-server-2.1.4/timestamp-server
