@@ -90,6 +90,7 @@ def cmd_check_config(args, cfg):
             ok = False
     if cfg.auth.saml:
         ok = _check_saml(cfg) and ok
+    ok = _check_confirm(cfg) and ok
     ok = _check_housekeeping(cfg) and ok
     print("ok" if ok else "problems found")
     return 0 if ok else 1
@@ -116,15 +117,47 @@ def _check_login_systems(svc, full):
               + "; ".join(errors))
         return False
     ok = True
+    used = False
     for method, on in (("oidc", cfg.auth.oidc), ("saml", cfg.auth.saml)):
-        if on and method in config.policy.methods_allowed and (
-                policy_login_system(cfg.auth, config.policy, method) is None):
+        if not on or method not in config.policy.methods_allowed:
+            continue
+        used = True
+        if policy_login_system(cfg.auth, config.policy, method) is None:
             print(f"problem: {full}: the policy's login_systems does not "
                   f"name the {method.upper()} login system configured here "
                   "(the issuer or entity ID, and the name it knows "
                   "qms-signer by, must be the same in both)")
             ok = False
+    if used:
+        from ..core import sshsig
+        confirmers = [fp for p, fp, _ in sshsig.allowed_signer_fingerprints(
+            config.allowed_signers) if p == sshsig.CONFIRMER_PRINCIPAL]
+        if not confirmers:
+            print(f"problem: {full}: .qms/allowed_signers has no key for "
+                  f"{sshsig.CONFIRMER_PRINCIPAL}, so no login-system key "
+                  "can be confirmed")
+            ok = False
+        else:
+            print(f"confirmer's key in {full}: {', '.join(confirmers)}")
     return ok
+
+
+def _check_confirm(cfg):
+    """The confirmer of login-system keys: needed as soon as anyone signs
+    with the institution login."""
+    cc = cfg.confirm
+    if cc is None:
+        if cfg.auth.oidc or cfg.auth.saml:
+            print("problem: no [confirm] section: signatures made with the "
+                  "institution login count only once the confirmer has "
+                  "confirmed the login system's key")
+            return False
+        return True
+    print(f"confirmer: the workflow {cc.workflow} of {cc.repository} (at "
+          f"{cc.ref}), pushing as {cc.account}; asked after "
+          f"{', '.join(str(s) for s in cc.retry_after_s)} s, given up "
+          f"{cc.give_up_after_s} s after the last request")
+    return True
 
 
 def _check_housekeeping(cfg):

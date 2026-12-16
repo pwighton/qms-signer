@@ -168,6 +168,7 @@ class Applied:
     person: object  # the registry entry
     signed: list  # Signed
     unverified: list  # (Signed, errors): should never happen; alerted
+    reply_sha256: str | None = None  # the login evidence pushed, if any
 
 
 def apply(svc, conn, intent, now=None):
@@ -316,4 +317,5 @@ def apply(svc, conn, intent, now=None):
             log.error("signature %s does not verify: %s", name.sig,
                       result.errors)
             unverified.append((row, result.errors))
-    return Applied(person, signed, unverified)
+    return Applied(person, signed, unverified,
+                   ev_tag.removeprefix("ev/") if ev_tag else None)

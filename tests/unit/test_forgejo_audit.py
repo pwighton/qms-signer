@@ -66,7 +66,61 @@ class StubApi:
 
 CFG = SimpleNamespace(
     repos={REPO: SimpleNamespace(full_name=REPO, branch="main")},
-    bot_user="qms-bot", auth=SimpleNamespace(enabled=["oidc"]))
+    bot_user="qms-bot", auth=SimpleNamespace(enabled=["oidc"]),
+    confirm=None)
+
+# With the confirmer of login-system keys set up.
+CONFIRM = "inst/qms-confirm"
+CFG_CONFIRM = SimpleNamespace(**{**vars(CFG), "confirm": SimpleNamespace(
+    repository=CONFIRM, account="qms-confirmer")})
+GOOD_CONFIRM = copy.deepcopy(GOOD)
+GOOD_CONFIRM[f"/repos/{REPO}"]["has_actions"] = False
+GOOD_CONFIRM[f"/repos/{REPO}/tag_protections"].append(
+    {"name_pattern": "loginkey/*", "whitelist_usernames": ["qms-confirmer"]})
+GOOD_CONFIRM["/orgs/inst/repos"].append({"full_name": CONFIRM})
+GOOD_CONFIRM[f"/repos/{CONFIRM}/collaborators"] = [{"login": "forge-admin"}]
+# What the bot's own token shows of the confirmer's repository.
+AS_BOT = {f"/repos/{CONFIRM}": {
+    "permissions": {"admin": False, "push": False, "pull": False},
+    "has_actions": True}}
+
+
+def confirm_run(data=GOOD_CONFIRM, as_bot=AS_BOT):
+    return fa.run(CFG_CONFIRM, StubApi(data), bot_api=StubApi(as_bot))
+
+
+def test_the_confirmers_settings_check_out():
+    report = confirm_run()
+    assert report.ok, report.text()
+    text = report.text()
+    assert "11. Actions are off for this repository" in text
+    assert "12. tags loginkey/*: only qms-confirmer may create them" in text
+    assert ("13. qms-bot sees this repository, to start its workflow, but "
+            "cannot read its files, push to it or administer it") in text
+    # The confirmer's repository is not "another repository the bot can
+    # write to".
+    assert CONFIRM not in text.split("== Other repositories")[1]
+
+
+def test_loosened_confirmer_settings_are_problems():
+    data = copy.deepcopy(GOOD_CONFIRM)
+    data[f"/repos/{REPO}"]["has_actions"] = True
+    data[f"/repos/{REPO}/tag_protections"][-1]["whitelist_usernames"] = [
+        "qms-confirmer", "qms-bot"]
+    data[f"/repos/{CONFIRM}/collaborators"].append({"login": "qms-bot"})
+    as_bot = {f"/repos/{CONFIRM}": {
+        "permissions": {"admin": False, "push": True, "pull": True},
+        "has_actions": True}}
+    assert problems(confirm_run(data, as_bot)) == [
+        "11. Actions are on for this repository (a workflow here could be "
+        "started by the bot's own tags)",
+        "12. tags loginkey/*: only qms-confirmer, qms-bot may create them",
+        "13. qms-bot is a collaborator; qms-bot can read its files, push "
+        "to it"]
+    del data[f"/repos/{REPO}/tag_protections"][-1]
+    found = problems(confirm_run(data, {}))
+    assert "12. tags loginkey/* are not protected" in found
+    assert any("cannot see this repository" in t for t in found)
 
 
 def problems(report):

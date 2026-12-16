@@ -153,6 +153,37 @@ class Provider:
         return resp
 
 
+def check_stored(ev, idp_entity_id, cert_der, xmlsec_binary=None):
+    """What is wrong (or "") when a stored Response, in a login evidence
+    object, is checked against one signing certificate of the provider:
+    that it answers the request the object states, that the request was
+    made for the object's intent, and that the certificate signed it.  Its
+    validity window, long past, is not checked."""
+    from ...core import loginkeys
+    raw = base64.b64encode(ev.reply.encode()).decode()
+    request_id = in_response_to(raw)
+    if not request_id or request_id != ev.request["id"]:
+        return "it answers another request than its evidence object states"
+    if not request_id.startswith(f"_{ev.intent_id}-"):
+        return "it answers a request for another signing"
+    try:
+        client = make_client(
+            ev.request["sp_entity_id"], ev.request["acs_url"],
+            loginkeys.saml_metadata(idp_entity_id, cert_der), idp_entity_id,
+            xmlsec_binary, time_diff=10 ** 9)
+        resp = client.parse_authn_request_response(
+            raw, BINDING_HTTP_POST, outstanding={request_id: "/"})
+    except AuthFailure as e:
+        return e.reason
+    except Exception as e:  # pysaml2 signals a bad reply many ways
+        return f"{type(e).__name__}: {e}"
+    if resp is None or resp.assertion is None:
+        return "it has no assertion"
+    if resp.issuer() != idp_entity_id:
+        return f"it comes from {resp.issuer()!r}"
+    return ""
+
+
 def sp_metadata(cfg, acs_url):
     """This service's own SAML metadata, for central IT to register it with
     the login system.  It has no certificates: requests are not signed, and

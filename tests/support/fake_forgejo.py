@@ -29,6 +29,8 @@ class FakeForgejo:
         # and access tokens (which Forgejo accepts in the password slot).
         self.accounts = {}
         self.writes = []  # (method, path, body)
+        self.dispatches = []  # (repository, workflow, body): workflow runs
+        self.dispatch_fails = False
         self._next_id = 1000
         self._lock = threading.Lock()
 
@@ -178,6 +180,13 @@ class FakeForgejo:
         if auth != f"token {TOKEN}":
             return 401, {"message": "token is required"}
         repo = f"/api/v1/repos/{self.full_name}"
+        m = re.fullmatch("/api/v1/repos/([^/]+/[^/]+)/actions/workflows/"
+                         "([^/]+)/dispatches", path)
+        if m:
+            if self.dispatch_fails:
+                return 500, {"message": "no runner"}
+            self.dispatches.append((m[1], m[2], body))
+            return 204, None
         self.writes.append(("POST", path, body))
         m = re.fullmatch(f"{repo}/statuses/([0-9a-f]+)", path)
         if m:

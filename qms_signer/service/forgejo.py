@@ -108,6 +108,14 @@ class Forgejo:
         return self.api("POST", f"/repos/{full_name}/issues/{number}/comments",
                         body={"body": body})
 
+    def dispatch_workflow(self, full_name, workflow, ref, inputs):
+        """Starts a workflow of another repository (the confirmer's), where
+        the bot may do that and nothing else."""
+        return self.api(
+            "POST",
+            f"/repos/{full_name}/actions/workflows/{workflow}/dispatches",
+            body={"ref": ref, "inputs": inputs})
+
     # --- with a person's OAuth2 token, during login -------------------------
 
     def status_code(self, method, path, **kw):

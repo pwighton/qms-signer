@@ -14,6 +14,7 @@ export KEYCLOAK_HOME=$opt/keycloak-26.8.1
 export JAVA_HOME=$opt/jdk-25.0.4.1+1
 export TSA_BIN=$opt/timestamp-server-2.1.4/timestamp-server
 export MAILPIT_BIN=$opt/mailpit-1.31.5/mailpit
+export RUNNER_BIN=$opt/forgejo-runner-13.3.0/forgejo-runner
 export QMS_XMLSEC1=$opt/xmlsec1-env/bin/xmlsec1
 
 # Ports.  QMS_NATIVE_PORT_OFFSET moves them all, so native mode can run
@@ -49,6 +50,10 @@ QMS_KEYCLOAK_DISCOVERY+=/.well-known/openid-configuration
 export QMS_STATE_DIR=$QMS_NATIVE_STATE/signer
 export QMS_SIGNER_CONFIG=$QMS_STATE_DIR/config.toml
 export QMS_OBS_QMS_BUNDLE=$QMS_REPO/demo/obs-qms.bundle
+# The confirmer's side (its key, and its runner), kept apart from the
+# signing service's state.
+export QMS_CONFIRM_STATE=$QMS_NATIVE_STATE/confirmer
+export QMS_CONFIRM_BIN=$QMS_REPO/.venv/bin/qms-confirm
 
 # Demo-only credentials (the same as demo/.env for compose).
 export QMS_ADMIN_USER=qms-admin

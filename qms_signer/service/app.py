@@ -30,7 +30,7 @@ from ..core.docparse import CONFIG_KIND
 from ..core.errors import QmsError, ToolError
 from ..core.policy import auth_subject_matches, parse_registry
 from . import (apply as apply_mod, audit, ceremony, config as config_mod, db,
-               evidence, intents, notify, render_html)
+               evidence, intents, notify, render_html, keyconfirm)
 from .auth import base as auth_base, forgejo_pw, oidc
 from .forgejo import ForgejoError
 from .reconcile import STATUS_CONTEXT, PullState, evaluate_pull
@@ -982,6 +982,14 @@ def _signing_routes(app):
         intents.finish(conn, intent_id, True, {"rows": rows,
                                                "pull_url": pull_url})
         db.enqueue(conn, rec["repo"], "pull", rec["pull"])
+        if done.reply_sha256:
+            # If the login system's key has no confirmation yet, ask the
+            # confirmer; if this fails, the worker's next look does it.
+            try:
+                keyconfirm.note(svc, conn, rec["repo"], done.reply_sha256)
+            except (QmsError, OSError, ValueError, KeyError) as e:
+                log.error("intent %s: the confirmer was not asked: %s",
+                          intent_id[:12], e)
         try:
             notify.receipt(svc.notifier, [done.person.email],
                            svc.cfg.notify.qa,

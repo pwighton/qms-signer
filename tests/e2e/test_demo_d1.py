@@ -41,7 +41,7 @@ def test_alice_logs_in_through_keycloak_and_sees_the_first_release():
     users = httpx.get(f"{FORGEJO}/api/v1/admin/users", auth=admin).json()
     assert sorted(u["login"] for u in users) == [
         "alice", "bob", "carol", "dave", "mallory", "qms-admin",
-        "qms-auditor", "qms-bot"]
+        "qms-auditor", "qms-bot", "qms-confirmer"]
 
 
 def test_the_first_release_pull_request():

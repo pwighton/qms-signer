@@ -4,3 +4,4 @@ keycloak: demo/native/run-keycloak.sh
 forgejo: demo/native/run-forgejo.sh
 signer-web: demo/native/run-signer.sh web
 signer-worker: demo/native/run-signer.sh worker
+runner: demo/native/run-runner.sh

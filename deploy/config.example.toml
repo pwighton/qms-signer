@@ -89,3 +89,15 @@ token_file = "/etc/qms-signer/forgejo-audit-token"
 interval_days = 1
 folder = "/var/lib/qms-signer/backups"       # copied off the server
 keep = 14
+
+# The confirmer of the login system's signing keys.  A signature made with
+# the institution login counts only once the key that signed the login
+# system's reply has a confirmation.  The forge's administrator runs the
+# confirmer (deploy/confirm/confirm.yml); qms-signer's bot may start its
+# workflow and nothing else.
+[confirm]
+repository = "example-institute/qms-confirm"
+workflow = "confirm.yml"
+account = "qms-confirmer"                    # the only one who may push loginkey/* tags
+retry_after_s = [0, 120, 600]                # when to ask, after a reply is pushed
+give_up_after_s = 600                        # after the last request; QA is alerted

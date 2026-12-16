@@ -15,6 +15,7 @@ import time
 
 from ..core.errors import QmsError, ToolError
 from . import anchor, audit, backup, db, fillcommit, forgejo_audit
+from . import keyconfirm
 from .forgejo import Forgejo
 from .mirror import Mirror
 from .notify import Notifier, alert
@@ -207,6 +208,7 @@ class Worker:
                 self._guarded(f"{full} sweep", self.sweep, full)
 
     def run_once(self):
+        self.key_requests()
         for full in self.svc.mirrors:
             self._guarded(f"{full} sweep", self.sweep, full)
             self._guarded(f"{full} branch", self.check_branch, full)
@@ -218,6 +220,11 @@ class Worker:
         self._guarded("forgejo audit", forgejo_audit.run_if_due, self.svc,
                       self.conn)
         self._guarded("backup", backup.run_if_due, self.svc, self.conn)
+
+    def key_requests(self):
+        """Login-system keys waiting for the confirmer (keyconfirm.py)."""
+        return self._guarded("login keys", keyconfirm.sweep, self.svc,
+                             self.conn)
 
     def stop(self, *_):
         self._stop = True
@@ -240,6 +247,7 @@ class Worker:
                 self.housekeeping()
                 next_branch = now + self.cfg.main_check_s
             if now >= next_sweep:
+                self.key_requests()
                 for full in self.svc.mirrors:
                     self._guarded(f"{full} sweep", self.sweep, full)
                 next_sweep = now + self.cfg.pr_sweep_s

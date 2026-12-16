@@ -129,6 +129,19 @@ class Backup:
 
 
 @dataclass
+class Confirm:
+    """The confirmer of login-system keys (keyconfirm.py): the repository
+    and workflow the bot starts, the account that workflow pushes as, when
+    to ask again, and how long after the last try to give up."""
+    repository: str
+    workflow: str = "confirm.yml"
+    ref: str = "main"
+    account: str = "qms-confirmer"
+    retry_after_s: tuple = (0, 120, 600)
+    give_up_after_s: int = 600
+
+
+@dataclass
 class Config:
     base_url: str
     state_dir: Path
@@ -152,6 +165,7 @@ class Config:
     anchor: AuditAnchor = field(default_factory=AuditAnchor)
     forgejo_audit: ForgejoAudit = field(default_factory=ForgejoAudit)
     backup: Backup = field(default_factory=Backup)
+    confirm: Confirm | None = None
     source: Path | None = None  # the file it was read from
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -320,6 +334,28 @@ def _housekeeping(doc):
     return anchor, forgejo_audit, backup
 
 
+def _confirm(doc):
+    table = doc.get("confirm")
+    if table is None:
+        return None
+    repository = _str(table, "repository", "confirm")
+    if repository.count("/") != 1:
+        raise ConfigError("[confirm] repository must be owner/name")
+    retries = table.get("retry_after_s", [0, 120, 600])
+    if (not isinstance(retries, list) or not retries or any(
+            not isinstance(r, int) or isinstance(r, bool) or r < 0
+            for r in retries) or retries != sorted(retries)):
+        raise ConfigError("[confirm] retry_after_s must be a rising list of "
+                          "seconds")
+    return Confirm(
+        repository=repository,
+        workflow=table.get("workflow", "confirm.yml"),
+        ref=table.get("ref", "main"),
+        account=table.get("account", "qms-confirmer"),
+        retry_after_s=tuple(retries),
+        give_up_after_s=_int(table, "give_up_after_s", "confirm", 600))
+
+
 def _signing(doc):
     table = doc.get("signing", {})
     key = table.get("key_file")
@@ -371,6 +407,7 @@ def parse(text):
         anchor=anchor,
         forgejo_audit=forgejo_audit,
         backup=backup,
+        confirm=_confirm(doc),
         raw=doc,
     )
 

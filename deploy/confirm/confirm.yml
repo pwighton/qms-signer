@@ -1,0 +1,78 @@
+# The confirmer of login-system keys, for qms-signer.
+#
+# This file is `.forgejo/workflows/confirm.yml` in a repository of its own,
+# which the forge's administrator looks after and qms-signer's bot can only
+# start workflows in.  qms-signer starts it with the hash of a login reply;
+# `qms-confirm` then checks that reply against the keys the login system
+# publishes, and pushes a signed confirmation of the key to the QMS
+# repository.  Beside this file the repository holds the genesis pins of
+# each QMS repository, as `pins/<owner>/<name>.toml`.
+#
+# Secrets of this repository (and of no other):
+#   CONFIRMER_SSH_KEY   the confirmer's private key
+#   CONFIRMER_TOKEN     a token of the confirmer's account (write:repository)
+#
+# Set the four values under `env` for this installation.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: The QMS repository, as owner/name
+        required: true
+      reply:
+        description: The SHA-256 of the login reply to examine
+        required: true
+
+env:
+  # This forge, as the runner reaches it.
+  FORGE_URL: __FORGE_URL__
+  # The account whose token is in CONFIRMER_TOKEN.
+  QMS_CONFIRM_USER: __CONFIRMER_ACCOUNT__
+  # The timestamping authority.
+  TSA_URL: __TSA_URL__
+  # The qms-confirm command of the validated release, and any more options
+  # for it (for example --xmlsec /usr/bin/xmlsec1).
+  QMS_CONFIRM: __QMS_CONFIRM__
+
+jobs:
+  confirm:
+    runs-on: qms-confirm
+    steps:
+      - name: Confirm the key that signed the reply
+        env:
+          QMS_CONFIRM_TOKEN: ${{ secrets.CONFIRMER_TOKEN }}
+          CONFIRMER_SSH_KEY: ${{ secrets.CONFIRMER_SSH_KEY }}
+          OWN_TOKEN: ${{ github.token }}
+          OWN_REPOSITORY: ${{ github.repository }}
+          # What qms-signer asked about.  Both are read as data, never as
+          # part of a command.
+          REPOSITORY: ${{ inputs.repository }}
+          REPLY: ${{ inputs.reply }}
+        run: |
+          set -eu
+          case "$REPOSITORY" in
+            *[!A-Za-z0-9._/-]*|*/*/*|/*|*/|.*|*..*)
+              echo "not a repository name: $REPOSITORY"; exit 2 ;;
+            */*) ;;
+            *) echo "not a repository name: $REPOSITORY"; exit 2 ;;
+          esac
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          # The genesis pins come from this repository, not from the
+          # request: a repository without pins here is not confirmed for.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: token $OWN_TOKEN" \
+            git clone --quiet --depth 1 "$FORGE_URL/$OWN_REPOSITORY.git" \
+            "$tmp/own"
+          pins="$tmp/own/pins/$REPOSITORY.toml"
+          if [ ! -f "$pins" ]; then
+            echo "this repository has no genesis pins for $REPOSITORY"
+            exit 2
+          fi
+          printf '%s\n' "$CONFIRMER_SSH_KEY" > "$tmp/key"
+          ssh-keygen -y -f "$tmp/key" > "$tmp/key.pub"
+          $QMS_CONFIRM --repo-url "$FORGE_URL/$REPOSITORY.git" \
+            --pins "$pins" --key "$tmp/key" --tsa "$TSA_URL" \
+            --reply "$REPLY" --workdir "$tmp"

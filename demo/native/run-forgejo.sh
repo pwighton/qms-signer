@@ -77,7 +77,7 @@ LEVEL = Info
 ROOT_PATH = $work/log
 
 [actions]
-ENABLED = false
+ENABLED = true
 
 [packages]
 ENABLED = false

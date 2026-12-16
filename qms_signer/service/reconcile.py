@@ -499,4 +499,11 @@ def check_tags(mirror):
                 for n in report.missing]
     problems += [f"{n.removeprefix('refs/tags/')} in Forgejo differs from "
                  "the service's copy" for n in report.changed]
+    # The confirmer's records: only the confirmer can put one back.
+    keys = mirror.sync_login_keys()
+    problems += [f"{n.removeprefix('refs/tags/')} is missing in Forgejo "
+                 "(only the forge's administrator can restore it)"
+                 for n in keys.missing]
+    problems += [f"{n.removeprefix('refs/tags/')} in Forgejo differs from "
+                 "the service's copy" for n in keys.changed]
     return report, problems

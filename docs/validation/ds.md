@@ -790,6 +790,18 @@ and tried again at each check, without an email.
 10. Merge styles "Rebase then fast-forward" and "Fast-forward only" off,
     because they would put a pull request's draft commits on `main`
     itself; "Delete pull request branch after merge by default" on.
+11. Actions are off for each repository qms-signer looks after: a
+    workflow there could be started by a tag the bot pushes.
+12. Tags `loginkey/*` are protected, with the confirmer's account as the
+    only account allowed.
+13. In the confirmer's repository, the bot is in one team with write
+    access to the Actions unit and to nothing else, and is not a
+    collaborator: it sees the repository, to start its workflow, but
+    cannot read its files, push to it or administer it.  The confirmer's
+    runner serves only that repository,
+    on a machine the signing service's administrator does not
+    administer, and the confirmer's key and token are secrets of that
+    repository only.
 
 ## 13. Threats considered
 

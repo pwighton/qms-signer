@@ -33,6 +33,7 @@ browser = ["playwright==1.64.0"]
 [project.scripts]
 qms-verify = "qms_signer.cli.verify_main:main"
 qms-signer = "qms_signer.cli.signer_main:main"
+qms-confirm = "qms_signer.cli.confirm_main:main"
 
 [tool.setuptools.packages.find]
 include = ["qms_signer*"]

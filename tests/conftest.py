@@ -18,10 +18,18 @@ def _key(directory, name):
 
 @pytest.fixture(scope="session")
 def ssh_key(tmp_path_factory):
-    path, public = _key(tmp_path_factory.mktemp("ssh"), "service")
+    folder = tmp_path_factory.mktemp("ssh")
+    path, public = _key(folder, "service")
+    # The confirmer of login-system keys has a key of its own, allowed
+    # only in its own namespace.
+    confirmer, confirmer_public = _key(folder, "confirmer")
     allowed = (f'qms-signing-service namespaces="git",'
-               f'valid-after="20260101000000Z" {public}\n').encode()
-    return SimpleNamespace(path=path, public=public, allowed_signers=allowed)
+               f'valid-after="20260101000000Z" {public}\n'
+               f'qms-login-confirmer namespaces="qms-login-key",'
+               f'valid-after="20260101000000Z" {confirmer_public}\n'
+               ).encode()
+    return SimpleNamespace(path=path, public=public, allowed_signers=allowed,
+                           confirmer=confirmer)
 
 
 @pytest.fixture(scope="session")

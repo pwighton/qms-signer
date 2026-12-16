@@ -5,14 +5,20 @@ replies checked again, and the archive."""
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import subprocess
 import sys
 
+import httpx
+
+from qms_signer.core import loginevidence, loginkeys
+from qms_signer.core.gitio import Repo
 from qms_signer.service import export
 
-from tests.support.demo_env import REPO, needs_demo, signer_cli
+from tests.support.demo_env import (FORGEJO, MAILPIT, REPO, needs_demo,
+                                    signer_cli)
 
 pytestmark = needs_demo
 
@@ -35,8 +41,47 @@ def test_forgejo_settings_check_against_the_real_forgejo():
                  "4. main: no pushes, qms/signatures required",
                  "4. only qa may merge",
                  "10. Rebase then fast-forward: off",
-                 "10. Delete pull request branch after merge by default: on"):
+                 "10. Delete pull request branch after merge by default: on",
+                 "11. Actions are off for this repository",
+                 "12. tags loginkey/*: only qms-confirmer may create them",
+                 "13. qms-bot sees this repository, to start its workflow, but "
+                 "cannot read its files, push to it or administer it"):
         assert line in out, out
+
+
+def test_keycloaks_keys_were_confirmed_and_qa_was_told(tmp_path):
+    """The scenarios signed by OIDC and by SAML: each asked the confirmer,
+    whose workflow ran on the real runner and fetched Keycloak's keys."""
+    clone = tmp_path / "repo.git"
+    admin = (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
+             os.environ.get("QMS_ADMIN_PASSWORD", "qms-admin-demo"))
+    url = FORGEJO.replace("://", f"://{admin[0]}:{admin[1]}@")
+    subprocess.run(["git", "clone", "-q", "--mirror", f"{url}/{REPO}.git",
+                    str(clone)], check=True)
+    repo = Repo(clone)
+    show = lambda path: repo.run("show", f"main:{path}")  # noqa: E731
+    found = [loginkeys.read(repo, r.name, show(".qms/allowed_signers"),
+                            show(".qms/tsa-roots.pem"))
+             for r in repo.for_each_ref(loginkeys.PREFIX)]
+    assert sorted(c.record.method for c in found) == ["oidc", "saml"]
+    for c in found:
+        assert c.valid, c.problems
+    # Every OIDC reply verifies, by openssl, with the confirmed key.
+    token_key = next(c for c in found if c.record.method == "oidc")
+    checked = 0
+    for ref in repo.for_each_ref(loginevidence.PREFIX):
+        ev = loginevidence.load(repo, ref.name.removeprefix(
+            loginevidence.PREFIX))
+        if ev.method == "oidc":
+            assert loginkeys.verify_id_token(
+                loginkeys.parse_id_token(ev.reply), token_key.record.key_pem)
+            checked += 1
+    assert checked
+    mail = httpx.get(f"{MAILPIT}/api/v1/search", params={
+        "query": 'subject:"signing key was confirmed"'}).json()
+    assert mail["messages_count"] == 2, mail
+    assert all(m["To"][0]["Address"] == "carol@demo.localhost"
+               for m in mail["messages"])
 
 
 def test_the_audit_log_is_anchored_and_checks_out():

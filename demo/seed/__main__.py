@@ -8,6 +8,7 @@ step is skipped if already done, and a marker file in the state directory
 stops a second full run.
 """
 
+import base64
 import json
 import os
 import secrets
@@ -27,7 +28,8 @@ from qms_signer.core.trust import pins_at
 
 from .forgejo import Forgejo
 from .obsqms import release_files
-from .people import AUDITOR, BOT, ORG, PEOPLE, REPO, TEAMS
+from .people import (AUDITOR, BOT, CONFIRM_REPO, CONFIRMER, ORG, PEOPLE,
+                     REPO, TEAMS)
 
 QMS_FILES = (".qms/policy.yaml", ".qms/signers.yaml", ".qms/allowed_signers",
              ".qms/tsa-roots.pem")
@@ -89,6 +91,10 @@ class Settings:
         self.oidc_secret = env("QMS_SIGNER_OIDC_SECRET",
                                "qms-signer-oidc-demo-secret")
         self.state = Path(env("QMS_STATE_DIR", "/state"))
+        # The confirmer's side: its key and its runner's registration
+        # token.  The signing service never reads this folder.
+        self.confirm_state = Path(env("QMS_CONFIRM_STATE", "/confirm"))
+        self.confirm_bin = env("QMS_CONFIRM_BIN", "qms-confirm")
         # Native mode: xmlsec1 is not on PATH (docs/phase0.md).
         self.xmlsec1 = env("QMS_XMLSEC1")
         self.bundle = Path(env("QMS_OBS_QMS_BUNDLE",
@@ -188,8 +194,11 @@ def create_org(api):
         if team not in existing:
             existing[team] = api.call("POST", f"/orgs/{ORG}/teams", {
                 "name": team, "permission": "write",
-                "includes_all_repositories": True,
+                "includes_all_repositories": False,
                 "units": ["repo.code", "repo.pulls", "repo.issues"]})["id"]
+        # The QMS repository only: a team for every repository would give
+        # the bot the confirmer's repository too.
+        api.call("PUT", f"/teams/{existing[team]}/repos/{ORG}/{REPO}")
         for member in members:
             api.call("PUT", f"/teams/{existing[team]}/members/{member}")
     if "auditors" not in existing:
@@ -233,6 +242,18 @@ def service_key(s):
     return " ".join(key.with_suffix(".pub").read_text().split()[:2])
 
 
+def confirmer_key(s):
+    """The confirmer's key: made here for the demo, and kept apart from
+    the signing service's state."""
+    s.confirm_state.mkdir(parents=True, exist_ok=True)
+    key = s.confirm_state / "confirmer-key"
+    if not key.exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
+                        "qms-login-confirmer", "-f", str(key)], check=True)
+        log("generated the confirmer's SSH key")
+    return " ".join(key.with_suffix(".pub").read_text().split()[:2])
+
+
 def registry(ids, s, today):
     people = []
     for p in PEOPLE:
@@ -256,7 +277,7 @@ def dump(data):
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
-def push_repository(s, ids, pub_key, today):
+def push_repository(s, ids, pub_key, confirmer_pub, today):
     work = s.state / "seed-work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
@@ -282,7 +303,9 @@ def push_repository(s, ids, pub_key, today):
             ".qms/signers.yaml": dump(registry(ids, s, today)),
             ".qms/allowed_signers":
                 f'qms-signing-service namespaces="git",valid-after='
-                f'"{today:%Y%m%d}000000Z" {pub_key}\n',
+                f'"{today:%Y%m%d}000000Z" {pub_key}\n'
+                f'qms-login-confirmer namespaces="qms-login-key",'
+                f'valid-after="{today:%Y%m%d}000000Z" {confirmer_pub}\n',
             ".qms/tsa-roots.pem": s.tsa_root.read_text(),
         }
         for path, text in files.items():
@@ -395,6 +418,83 @@ def hook_and_oauth_app(api, s):
     return app["client_id"]
 
 
+# --- the confirmer of login-system keys --------------------------------------
+
+def confirmer(api, s, pins):
+    """What the forge's administrator sets up: the confirmer's account and
+    repository, its workflow, secrets and runner token, and the bot's team
+    there, which may start workflows and nothing else."""
+    base, qms = f"/repos/{ORG}/{CONFIRM_REPO}", f"/repos/{ORG}/{REPO}"
+    password = secrets.token_urlsafe(24)
+    ensure_user(api, CONFIRMER, f"{CONFIRMER}@demo.localhost",
+                "Confirmer of login-system keys", password=password)
+    auth = api.basic(CONFIRMER, password)
+    api.call("DELETE", f"/users/{CONFIRMER}/tokens/qms-confirm", auth=auth,
+             allow=(404,))
+    token = api.call("POST", f"/users/{CONFIRMER}/tokens", {
+        "name": "qms-confirm", "scopes": ["write:repository"]},
+        auth=auth)["sha1"]
+    # In the QMS repository the confirmer pushes loginkey/ tags, and only
+    # it may; no workflow runs there.
+    api.call("PUT", f"{qms}/collaborators/{CONFIRMER}",
+             {"permission": "write"})
+    api.call("PATCH", qms, {"has_actions": False})
+    have = {t["name_pattern"] for t in api.call("GET",
+                                                f"{qms}/tag_protections")}
+    if "loginkey/*" not in have:
+        api.call("POST", f"{qms}/tag_protections", {
+            "name_pattern": "loginkey/*",
+            "whitelist_usernames": [CONFIRMER]})
+
+    if api.call("GET", base, allow=(404,)) is None:
+        api.call("POST", f"/orgs/{ORG}/repos", {
+            "name": CONFIRM_REPO, "default_branch": "main", "private": True,
+            "auto_init": True,
+            "description": "Confirms login-system keys for qms-signer"})
+    api.call("PATCH", base, {"has_actions": True})
+    template = (Path(__file__).resolve().parents[2]
+                / "deploy/confirm/confirm.yml").read_text()
+    command = s.confirm_bin
+    if s.xmlsec1:
+        command += f" --xmlsec {s.xmlsec1}"
+    if s.keycloak != s.keycloak_public:
+        # The demo's Keycloak is not reachable by its public name from the
+        # runner (the address split of docs/phase0.md).
+        command += f" --rewrite {s.keycloak_public}={s.keycloak}"
+    workflow = (template.replace("__FORGE_URL__", s.forgejo)
+                .replace("__CONFIRMER_ACCOUNT__", CONFIRMER)
+                .replace("__TSA_URL__", s.tsa)
+                .replace("__QMS_CONFIRM__", command))
+    for path, text in ((".forgejo/workflows/confirm.yml", workflow),
+                       (f"pins/{ORG}/{REPO}.toml", pins.to_toml())):
+        if api.call("GET", f"{base}/contents/{path}", allow=(404,)) is None:
+            api.call("POST", f"{base}/contents/{path}", {
+                "content": base64.b64encode(text.encode()).decode(),
+                "message": f"Add {path}"})
+    key = (s.confirm_state / "confirmer-key").read_text()
+    for name, value in (("CONFIRMER_SSH_KEY", key),
+                        ("CONFIRMER_TOKEN", token)):
+        api.call("PUT", f"{base}/actions/secrets/{name}", {"data": value})
+
+    teams = {t["name"]: t["id"] for t in api.call("GET", f"/orgs/{ORG}/teams")}
+    if "dispatchers" not in teams:
+        teams["dispatchers"] = api.call("POST", f"/orgs/{ORG}/teams", {
+            "name": "dispatchers", "permission": "write",
+            "includes_all_repositories": False, "units": ["repo.actions"],
+            "units_map": {"repo.actions": "write"}})["id"]
+    api.call("PUT", f"/teams/{teams['dispatchers']}/repos/{ORG}/"
+             f"{CONFIRM_REPO}")
+    api.call("PUT", f"/teams/{teams['dispatchers']}/members/{BOT}")
+    api.call("PUT", f"/teams/{teams['auditors']}/repos/{ORG}/{CONFIRM_REPO}")
+    registration = api.call(
+        "GET", f"{base}/actions/runners/registration-token")["token"]
+    write_secret(s.confirm_state / "runner-token", registration + "\n")
+    log(f"the confirmer: account {CONFIRMER}, repository {ORG}/"
+        f"{CONFIRM_REPO} with its workflow, pins and secrets; {BOT} may "
+        "start its workflow and nothing else; loginkey/* protected; "
+        f"Actions off for {REPO}")
+
+
 # --- qms-signer's configuration ----------------------------------------------
 
 def write_config(s, pins, client_id):
@@ -474,6 +574,11 @@ token_file = "{state}/forgejo-audit-token"
 interval_days = 1
 folder = "{state}/backups"
 keep = 14
+
+[confirm]
+repository = "{ORG}/{CONFIRM_REPO}"
+workflow = "confirm.yml"
+account = "{CONFIRMER}"
 """
     (s.state / "config.toml").write_text(config)
     if not (s.state / "secret-key").exists():
@@ -498,11 +603,12 @@ def main():
     ids = create_people(api, s)
     create_org(api)
     pub_key = service_key(s)
-    work, genesis = push_repository(s, ids, pub_key, today)
+    work, genesis = push_repository(s, ids, pub_key, confirmer_key(s), today)
     number = open_pull_request(api)
     protect(api)
     client_id = hook_and_oauth_app(api, s)
     pins = pins_at(Repo(work), genesis)
+    confirmer(api, s, pins)
     write_config(s, pins, client_id)
     marker.write_text(json.dumps({
         "genesis_commit": genesis, "pull_request": number,

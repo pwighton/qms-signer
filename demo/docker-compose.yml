@@ -74,7 +74,9 @@ services:
       FORGEJO__service__DISABLE_REGISTRATION: "false"
       FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION: "true"
       FORGEJO__webhook__ALLOWED_HOST_LIST: private
-      FORGEJO__actions__ENABLED: "false"
+      # Actions run the confirmer of login-system keys, in its own
+      # repository; the setup step switches them off for the QMS repository.
+      FORGEJO__actions__ENABLED: "true"
       FORGEJO__packages__ENABLED: "false"
       QMS_ADMIN_USER: ${QMS_ADMIN_USER}
       QMS_ADMIN_PASSWORD: ${QMS_ADMIN_PASSWORD}
@@ -140,6 +142,7 @@ services:
       QMS_MAIN_CHECK_S: ${QMS_MAIN_CHECK_S}
     volumes:
       - signer-state:/state
+      - confirmer-state:/confirm
       - tsa-keys:/tsa:ro
     depends_on:
       forgejo:
@@ -179,7 +182,20 @@ services:
       setup:
         condition: service_completed_successfully
 
+  # The confirmer of login-system keys: a Forgejo Actions runner that
+  # serves only the confirmer's repository.  Its key and its runner token
+  # are in a volume the signing service does not mount.
+  runner:
+    <<: *signer-image
+    command: ["bash", "/app/demo/runner/start.sh"]
+    volumes:
+      - confirmer-state:/confirm
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
 volumes:
   forgejo-data:
   tsa-keys:
   signer-state:
+  confirmer-state:

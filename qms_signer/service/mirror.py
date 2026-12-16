@@ -26,6 +26,12 @@ SIGNATURE_PREFIXES = ("refs/tags/sig/", "refs/tags/ts/", "refs/tags/ev/",
                       "refs/tags/audit/")
 
 
+# The confirmer's records of login-system keys (core/loginkeys.py).  The
+# mirror fetches them, but only the confirmer may create them in Forgejo,
+# so one that disappears there is reported, not pushed back.
+LOGIN_KEY_PREFIX = "refs/tags/loginkey/"
+
+
 @dataclass
 class TagReport:
     fetched: list[str] = field(default_factory=list)
@@ -104,7 +110,7 @@ class Mirror:
         ref = self.repo.ref(f"refs/pull/{int(number)}/head")
         return ref.oid if ref else None
 
-    def remote_tags(self):
+    def remote_tags(self, prefixes=SIGNATURE_PREFIXES):
         """Forgejo's signature and timestamp tags: name -> object ID."""
         out = self.repo.run("ls-remote", "--tags", self.remote_url)
         tags = {}
@@ -112,13 +118,13 @@ class Mirror:
             oid, name = line.split("\t", 1)
             if name.endswith("^{}"):
                 continue
-            if name.startswith(SIGNATURE_PREFIXES):
+            if name.startswith(prefixes):
                 tags[name] = oid
         return tags
 
-    def local_tags(self):
+    def local_tags(self, prefixes=SIGNATURE_PREFIXES):
         tags = {}
-        for prefix in SIGNATURE_PREFIXES:
+        for prefix in prefixes:
             for ref in self.repo.for_each_ref(prefix):
                 tags[ref.name] = ref.oid
         return tags
@@ -129,6 +135,24 @@ class Mirror:
         self.ensure()
         remote = self.remote_tags()
         local = self.local_tags()
+        report = TagReport()
+        new = [name for name in remote if name not in local]
+        for i in range(0, len(new), 100):
+            batch = new[i:i + 100]
+            self._fetch(*(f"{name}:{name}" for name in batch))
+            report.fetched += batch
+        report.missing = sorted(n for n in local if n not in remote)
+        report.changed = sorted(n for n in local
+                                if n in remote and remote[n] != local[n])
+        return report
+
+    def sync_login_keys(self):
+        """Fetches new `loginkey/` tags; reports ones missing or changed in
+        Forgejo.  Existing ones in the mirror are never replaced."""
+        self.ensure()
+        prefixes = (LOGIN_KEY_PREFIX,)
+        remote = self.remote_tags(prefixes)
+        local = self.local_tags(prefixes)
         report = TagReport()
         new = [name for name in remote if name not in local]
         for i in range(0, len(new), 100):

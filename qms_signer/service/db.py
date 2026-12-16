@@ -16,6 +16,9 @@ The tables:
   Response for the moment between its arrival and the finishing step;
 - `saml_seen`: SAML assertions already accepted, so none is accepted
   twice;
+- `key_requests`: login replies whose login-system key had no
+  confirmation when they were pushed, and how often the confirmer was
+  asked (keyconfirm.py);
 - `audit`: the hash-chained audit log (audit.py).
 """
 
@@ -92,6 +95,19 @@ CREATE TABLE IF NOT EXISTS saml_requests (
 CREATE TABLE IF NOT EXISTS saml_seen (
     assertion_id TEXT PRIMARY KEY,
     until REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS key_requests (
+    repo TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    method TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    key_id TEXT,
+    key_sha256 TEXT NOT NULL,
+    created REAL NOT NULL,
+    asked INTEGER NOT NULL,
+    last_asked REAL,
+    state TEXT NOT NULL,
+    PRIMARY KEY (repo, reply)
 );
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY,

@@ -152,6 +152,9 @@ def _repository(api, cfg, rc, report):
                    + ("; ".join(wrong) if wrong else "active, JSON, the "
                       "right events (its secret cannot be read)"))
 
+    if cfg.confirm is not None:
+        _confirmer_tags(cfg, repo, tags, report, section)
+
     for key, want, label in (
             ("allow_rebase", False, "Rebase then fast-forward"),
             ("allow_fast_forward_only_merge", False, "Fast-forward only"),
@@ -160,6 +163,71 @@ def _repository(api, cfg, rc, report):
         good = bool(repo.get(key)) == want
         report.add(section, OK if good else PROBLEM,
                    f"10. {label}: {'on' if repo.get(key) else 'off'}")
+
+
+def _confirmer_tags(cfg, repo, tags, report, section):
+    """Items 11 and 12, for a repository the service looks after."""
+    on = repo.get("has_actions")
+    report.add(section, PROBLEM if on else OK,
+               f"11. Actions are {'on' if on else 'off'} for this "
+               "repository" + (" (a workflow here could be started by the "
+                               "bot's own tags)" if on else ""))
+    if tags is None:
+        return
+    rule = next((t for t in tags if t.get("name_pattern") == "loginkey/*"),
+                None)
+    if rule is None:
+        report.add(section, PROBLEM, "12. tags loginkey/* are not protected")
+        return
+    users = rule.get("whitelist_usernames") or []
+    teams = rule.get("whitelist_teams") or []
+    good = users == [cfg.confirm.account] and not teams
+    report.add(section, OK if good else PROBLEM,
+               f"12. tags loginkey/*: only {', '.join(users + teams) or 'nobody'}"
+               " may create them")
+
+
+def _confirmer(api, cfg, report, bot_api):
+    """Item 13: what the bot may do in the confirmer's repository.  It
+    starts the workflow there, through a team with write access to the
+    Actions unit only, so it sees the repository but may not read its
+    files, push to it or administer it.  Forgejo shows a team's members
+    only to the team, so this is asked with the bot's own token."""
+    section = f"The confirmer's repository ({cfg.confirm.repository})"
+    full, bot = cfg.confirm.repository, cfg.bot_user
+    wrong = []
+    try:
+        if bot in [c["login"] for c in api.pages(
+                f"/repos/{full}/collaborators")]:
+            wrong.append(f"{bot} is a collaborator")
+    except ForgejoError:
+        report.add(section, BY_HAND, f"13. {bot} is not a collaborator of "
+                   "this repository (the audit account cannot read its "
+                   "collaborators)")
+    try:
+        seen = bot_api.api("GET", f"/repos/{full}", allow=(403, 404))
+    except ForgejoError as e:
+        report.add(section, PROBLEM, f"13. what {bot} may do here could "
+                   f"not be read ({e})")
+        return
+    if seen is None:
+        wrong.append(f"{bot} cannot see this repository, so it cannot start "
+                     "the workflow")
+    else:
+        perms = seen.get("permissions") or {}
+        can = [text for key, text in (("pull", "read its files"),
+                                      ("push", "push to it"),
+                                      ("admin", "administer it"))
+               if perms.get(key)]
+        if can:
+            wrong.append(f"{bot} can " + ", ".join(can))
+        if not seen.get("has_actions"):
+            wrong.append("Actions are off here, so the workflow cannot run")
+    report.add(section, PROBLEM if wrong else OK,
+               "13. " + ("; ".join(wrong) if wrong else
+                         f"{bot} sees this repository, to start its "
+                         "workflow, but cannot read its files, push to it "
+                         "or administer it"))
 
 
 def _organization(api, orgs, report):
@@ -196,7 +264,8 @@ def _other_repositories(api, cfg, orgs, report):
     for org in sorted(orgs):
         for repo in api.pages(f"/orgs/{org}/repos"):
             full = repo["full_name"]
-            if full in cfg.repos:
+            if full in cfg.repos or (cfg.confirm is not None
+                                     and full == cfg.confirm.repository):
                 continue
             qms = api.api("GET", f"/repos/{full}/contents/.qms",
                           allow=(404,))
@@ -216,8 +285,10 @@ def _other_repositories(api, cfg, orgs, report):
         report.add(section, INFO, "none visible")
 
 
-def run(cfg, api, now=None):
-    """Checks every repository in the configuration; returns a Report."""
+def run(cfg, api, now=None, bot_api=None):
+    """Checks every repository in the configuration; returns a Report.
+    `bot_api` is Forgejo as the bot sees it (made from the configuration
+    if not given)."""
     report = Report(now or datetime.now(timezone.utc))
     report.version = (api.api("GET", "/version") or {}).get("version", "?")
     orgs = set()
@@ -227,6 +298,9 @@ def run(cfg, api, now=None):
     for rc in cfg.repos.values():
         orgs.add(rc.full_name.split("/")[0])
         _repository(api, cfg, rc, report)
+    if cfg.confirm is not None:
+        _confirmer(api, cfg, report, bot_api or Forgejo(
+            cfg.forgejo_internal, cfg.bot_token))
     _organization(api, orgs, report)
     _other_repositories(api, cfg, orgs, report)
     section = "Check by hand"
@@ -245,6 +319,11 @@ def run(cfg, api, now=None):
             "10. [repository] DISABLE_FORKS, if this Forgejo serves only "
             "the QMS"):
         report.add(section, BY_HAND, text)
+    if cfg.confirm is not None:
+        report.add(section, BY_HAND, "13. the confirmer's runner serves "
+                   "only its repository, on a machine the signing service's "
+                   "administrator does not administer; the confirmer's key "
+                   "and token are secrets of that repository only")
     return report
 
 

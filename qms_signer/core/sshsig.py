@@ -21,8 +21,14 @@ from .errors import ToolError
 SSH_KEYGEN = os.environ.get("QMS_SSH_KEYGEN", "ssh-keygen")
 PRINCIPAL = "qms-signing-service"
 NAMESPACE = "git"
+# The confirmer of login-system keys (core/loginkeys.py) signs under its own
+# principal and namespace.  A line of allowed_signers names the namespaces
+# its key may sign in, so neither key can do the other's work.
+CONFIRMER_PRINCIPAL = "qms-login-confirmer"
+CONFIRMER_NAMESPACE = "qms-login-key"
 
-_GOOD = re.compile(r'Good "git" signature for (\S+) with \S+ key (SHA256:\S+)')
+_GOOD = re.compile(
+    r'Good "([^"]+)" signature for (\S+) with \S+ key (SHA256:\S+)')
 
 
 @dataclass(frozen=True)
@@ -43,10 +49,10 @@ def verify_time(t):
     return t.astimezone(timezone.utc).strftime("%Y%m%d%H%M%SZ")
 
 
-def sign(payload, key_path):
+def sign(payload, key_path, namespace=NAMESPACE):
     """Signs bytes with a private key file; returns the armored signature."""
     proc = subprocess.run(
-        [SSH_KEYGEN, "-q", "-Y", "sign", "-f", str(key_path), "-n", NAMESPACE],
+        [SSH_KEYGEN, "-q", "-Y", "sign", "-f", str(key_path), "-n", namespace],
         input=payload, capture_output=True, env=_env())
     if proc.returncode != 0 or not proc.stdout:
         raise ToolError("ssh-keygen -Y sign: "
@@ -54,7 +60,8 @@ def sign(payload, key_path):
     return proc.stdout
 
 
-def verify(payload, signature, allowed_signers, at, principal=PRINCIPAL):
+def verify(payload, signature, allowed_signers, at, principal=PRINCIPAL,
+           namespace=NAMESPACE):
     """Checks a signature against an allowed_signers file's contents."""
     with tempfile.TemporaryDirectory(prefix="qms-ssh-") as d:
         allowed = Path(d, "allowed_signers")
@@ -63,13 +70,13 @@ def verify(payload, signature, allowed_signers, at, principal=PRINCIPAL):
         sig.write_bytes(signature)
         proc = subprocess.run(
             [SSH_KEYGEN, "-Y", "verify", "-f", str(allowed), "-I", principal,
-             "-n", NAMESPACE, "-s", str(sig),
+             "-n", namespace, "-s", str(sig),
              "-O", f"verify-time={verify_time(at)}"],
             input=payload, capture_output=True, env=_env())
     out = (proc.stdout + proc.stderr).decode(errors="replace").strip()
     m = _GOOD.search(out)
-    if proc.returncode == 0 and m and m[1] == principal:
-        return SshVerification(True, m[2], out)
+    if proc.returncode == 0 and m and (m[1], m[2]) == (namespace, principal):
+        return SshVerification(True, m[3], out)
     return SshVerification(False, None, out)
 
 
