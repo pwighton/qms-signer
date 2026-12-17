@@ -8,8 +8,11 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
+
+import pytest
 
 import httpx
 
@@ -17,8 +20,8 @@ from qms_signer.core import loginevidence, loginkeys
 from qms_signer.core.gitio import Repo
 from qms_signer.service import export
 
-from tests.support.demo_env import (FORGEJO, MAILPIT, REPO, needs_demo,
-                                    signer_cli)
+from tests.support.demo_env import (FORGEJO, MAILPIT, MODE, REPO,
+                                    needs_demo, signer_cli)
 
 pytestmark = needs_demo
 
@@ -108,7 +111,11 @@ def test_the_audit_pack_checks_keycloaks_replies_again(tmp_path):
 
 def test_the_archive_checks_out_and_its_verifier_runs(tmp_path):
     out = _out("archive")
-    run = signer_cli("export", out, fetch=out, local=tmp_path / "out")
+    packages = ([] if MODE != "native" else ["--packages", os.environ.get(
+        "QMS_VERIFIER_PACKAGES", os.path.expanduser(
+            "~/.local/opt/qms-verifier-packages"))])
+    run = signer_cli("export", out, *packages, fetch=out,
+                     local=tmp_path / "out")
     assert run.returncode == 0, run.stdout + run.stderr
     [archive] = (tmp_path / "out").glob("qms-archive-*")
     roots = (archive / f"repos/{REPO_DIR}/tsa-roots.pem").read_bytes()
@@ -133,14 +140,35 @@ def test_the_archive_checks_out_and_its_verifier_runs(tmp_path):
             capture_output=True, text=True, check=True).stdout)
         assert hashlib.sha256(ev["reply"].encode()).hexdigest() == (
             name.removeprefix("ev/"))
-    run = subprocess.run(
-        [sys.executable, "-S", "-m", "qms_signer.cli.verify_main",
-         "--repo", str(clone),
-         "--pins", str(archive / f"repos/{REPO_DIR}/pins.toml"),
-         "report", "main"],
-        env={"PATH": "/usr/bin:/bin",
-             "PYTHONPATH": str(archive / "software/verifier")},
-        capture_output=True, text=True)
+    # Bob signs with SAML, so the verifier needs pysaml2 and xmlsec1:
+    # VERIFY.md's *Before you start*, as written.  The package files suit
+    # the Python the service runs, and xmlsec1 must be on this machine.
+    from tests.support.fake_saml import xmlsec_binary
+    text = (archive / "VERIFY.md").read_text()
+    python = re.search(r"(python3\.\d+) -m zipfile", text)[1]
+    if not shutil.which(python) or not xmlsec_binary():
+        pytest.skip(f"needs {python} and xmlsec1 here")
+    section = text.split("## Before you start", 1)[1].split("\n## ", 1)[0]
+    [script] = re.findall(r"```sh\n(.*?)```", section, re.S)
+    unpacked = tmp_path / "packages"
+    done = subprocess.run(
+        ["bash", "-c", "set -e\n" + script.replace("/tmp/qms-packages",
+                                                   str(unpacked))],
+        cwd=archive, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    env = {"PATH": "/usr/bin:/bin", "QMS_XMLSEC1": xmlsec_binary(),
+           "PYTHONPATH": f"{archive / 'software/verifier'}:{unpacked}"}
+    command = [shutil.which(python), "-S", "-m",
+               "qms_signer.cli.verify_main", "--repo", str(clone), "--pins",
+               str(archive / f"repos/{REPO_DIR}/pins.toml"), "report", "main"]
+    run = subprocess.run(command, env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert re.search(r"\| Result \| OK \(\d+ of \d+ documents complete\)",
                      run.stdout)
+    assert "- pass: login" in run.stdout and "FAIL" not in run.stdout
+    # Without the package files, the SAML logins cannot be checked, and the
+    # report says so instead of passing them.
+    env["PYTHONPATH"] = str(archive / "software/verifier")
+    run = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert "checking a SAML login needs the pysaml2 library" in run.stdout

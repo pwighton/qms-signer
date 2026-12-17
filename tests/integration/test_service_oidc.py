@@ -110,7 +110,7 @@ def test_a_login_system_the_policy_does_not_name_is_not_offered(site):
 
 # --- a good login -----------------------------------------------------------
 
-def test_bob_signs_with_the_institution_login(site):
+def test_bob_signs_with_the_institution_login(site, confirm_logins):
     h = site
     client, intent_id, r = sign_with(h)
     assert r.headers["Location"].endswith("/receipt"), _text(r)
@@ -138,7 +138,24 @@ def test_bob_signs_with_the_institution_login(site):
     assert (item["document"], item["role"]) == ("SOP-002", "Approver")
     events = [e["event"] for e in audit.entries(h.svc.connect())]
     assert events == ["intent", "reauth.ok", "signature.created"]
-    assert h.check(1).signed == 1
+    # The signature waits until the confirmer has recorded the key that
+    # signed the login system's reply.
+    state = h.check(1)
+    assert (state.signed, state.waiting, state.state) == (0, 1, "pending")
+    assert state.description == (
+        "0 of 3 signatures; 1 more waiting for the login system's key to "
+        "be confirmed")
+    page = _text(client.get(f"/r/{FULL}/pulls/1"))
+    assert ("Signed by Bob Jones (you); the signature counts once the login "
+            "system's signing key is confirmed") in page
+    assert ("counts once the login system's signing key is confirmed"
+            in h.fake.bot_comments(1)[-1])
+    assert "Bob Jones, waiting" in h.fake.bot_comments(1)[-1]
+    [out] = confirm_logins(h)
+    assert out.made
+    state = h.check(1)
+    assert (state.signed, state.waiting) == (1, 0)
+    assert "Bob Jones signed SOP-002 as Approver." in h.fake.bot_comments(1)[-1]
 
 
 def test_the_auth_time_is_the_providers(site):

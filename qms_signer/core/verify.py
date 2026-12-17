@@ -15,7 +15,7 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import sshsig, tablefill, tsa
+from . import logincheck, sshsig, tablefill, tsa
 from .docparse import (CONFIG_FILES, CONFIG_KIND, config_document,
                        parse_document)
 from .errors import DocumentError, FormatError, PolicyError, ToolError
@@ -40,6 +40,7 @@ CHECKS = (
     "trusted configuration",  # registry and policy named are trusted
     "role and meaning",  # role, meaning, statement, method, kind, ID
     "signer eligible",  # registry entry, valid at TSA time, role, identity
+    "login",  # the login system's signed reply, by a confirmed key
     "not revoked",  # the current registry's revocations
     "content",  # path, form, SHA-256, title, revision, assets, signable
 )
@@ -72,6 +73,16 @@ class SignatureResult:
     gen_time: datetime | None = None
     key_fingerprint: str | None = None
     record: object = None  # the parsed SignatureRecord
+    login: str | None = None  # what the login check verified
+    # The login check lacks only the confirmation of the login system's
+    # key; if nothing else is wrong, the signature counts once it exists.
+    login_unconfirmed: bool = False
+
+    @property
+    def waiting(self):
+        """Not valid yet, and only for want of that confirmation."""
+        return (not self.valid and self.login_unconfirmed
+                and len(self.errors) == 1)
 
 
 @dataclass
@@ -163,6 +174,8 @@ class Verifier:
         self.config = config
         self._policies = {}
         self._registries = {}
+        self.login_keys = logincheck.Keys(repo, config.allowed_signers,
+                                          config.tsa_roots)
 
     # Policies and registries named in records, loaded once each.
 
@@ -232,6 +245,8 @@ class Verifier:
         res = SignatureResult(tag=ref.name.removeprefix("refs/tags/"))
         failed = {}
         ran = set()
+        notes = {}
+        optional = set()
 
         def fail(check, message):
             ran.add(check)
@@ -239,12 +254,14 @@ class Verifier:
             res.errors.append(message)
 
         def finish():
-            required = [c for c in CHECKS if c != "content" or doc is not None]
+            required = [c for c in CHECKS if c not in optional
+                        and (c != "content" or doc is not None)]
             for c in CHECKS:
                 status = ("fail" if c in failed else
                           "pass" if c in ran else "not checked")
-                res.checks.append({"check": c, "result": status,
-                                   "details": failed.get(c, [])})
+                res.checks.append({
+                    "check": c, "result": status,
+                    "details": failed.get(c, notes.get(c, []))})
             res.valid = not failed and all(c in ran for c in required)
             return res
 
@@ -391,6 +408,19 @@ class Verifier:
                              "this person's identities")
                 except PolicyError as e:
                     fail("signer eligible", str(e))
+
+        if rec.auth_method == "forgejo":
+            optional.add("login")
+            notes["login"] = ["Forgejo password: there is no login system's "
+                              "reply to check"]
+        elif policy:
+            ran.add("login")
+            login = logincheck.check(self.repo, rec, policy, gen_time,
+                                     self.login_keys)
+            for problem in login.problems:
+                fail("login", problem)
+            res.login = login.detail or None
+            res.login_unconfirmed = login.unconfirmed
 
         if gen_time:
             ran.add("not revoked")

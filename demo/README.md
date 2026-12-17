@@ -28,6 +28,18 @@ obs-qms only, and its read-only token lets qms-signer check Forgejo's
 settings weekly.  All passwords and secrets here and in `.env` are for the
 demo only.
 
+**The confirmer.**  A signature made with the institution login counts
+only once the key Keycloak signed its reply with has been confirmed
+(`README.md`, The signing service).  The demo runs the confirmer as it
+would run in production: the private repository
+`demo-institute/qms-confirm` holds its workflow, and a Forgejo Actions
+runner (the `runner` service) runs it.  So the first signature by OIDC,
+and the first by SAML, show as *waiting* for up to half a minute, and
+Carol gets an email in Mailpit saying that the login system's signing key
+was confirmed.  Later signatures count at once.  In the demo one setup
+step creates both the service's key and the confirmer's; a real
+installation keeps them with different people.
+
 **Wrong passwords at Keycloak.**  With institution login the password is
 typed at Keycloak, so qms-signer never sees a wrong one.  Keycloak handles
 them: after 5 wrong passwords it locks the account for a minute (longer if

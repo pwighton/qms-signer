@@ -14,12 +14,14 @@ configuration for the test.
 | Step | Action | Expected result | Actual | Pass/Fail |
 |---|---|---|---|---|
 | 1 | The author opens a pull request with the dummy SOP, from a new branch | The bot comment and the `qms/signatures` status appear within minutes | | |
-| 2 | Each signer signs their row, by each login method in use | The login asks for the password; a receipt arrives; the comment counts the signature | | |
-| 3 | After the last signature | The bot fills the Approvals table in one commit; the status turns *success* | | |
-| 4 | QA merges | The merge succeeds; `main` shows the filled table | | |
-| 5 | `qms-verify report main --doc <dummy>` on a fresh clone | `Result: OK` | | |
-| 6 | `qms-signer audit-report --doc <dummy> -o <folder>` | Each signature's login evidence `OK`; the chain intact | | |
-| 7 | `qms-signer export <folder>`, then follow its `VERIFY.md` by hand for one signature | Every step verifies | | |
+| 2 | With the confirmer's runner stopped (by the forge's administrator), the first signer signs their row | The login asks for the password; a receipt arrives; the row is shown as signed and waiting, and the status stays *pending*.  After about 20 minutes QA gets "a login could NOT be confirmed" | | |
+| 3 | The administrator starts the runner; `qms-signer confirm-keys` on the server | Within minutes the signature counts, and QA gets "the login system's signing key was confirmed" | | |
+| 4 | Each other signer signs their row, by each login method in use | The login asks for the password; a receipt arrives; the comment counts the signature (the first signature by another method waits a few minutes for its own confirmation) | | |
+| 5 | After the last signature | The bot fills the Approvals table in one commit; the status turns *success* | | |
+| 6 | QA merges | The merge succeeds; `main` shows the filled table | | |
+| 7 | `qms-verify report main --doc <dummy>` on a fresh clone | `Result: OK`, with the check `login` passed for each signature | | |
+| 8 | `qms-signer audit-report --doc <dummy> -o <folder>` | Each signature's login evidence `OK`, naming a confirmed key; the chain intact | | |
+| 9 | `qms-signer export <folder>`, then follow its `VERIFY.md` for the archived verifier and by hand for one signature | Every step verifies | | |
 
 ## PQ-02: Break-it tests
 
@@ -33,7 +35,7 @@ configuration for the test.
 ## PQ-03: Login-system test
 
 For each institution-login method in use, from a signer's usual computer
-and browser (docs/login-system-requirements.md, L1 to L3 and L11):
+and browser (docs/login-system-requirements.md, L1 to L3, L11 and L17):
 
 | Step | Action | Expected result | Actual | Pass/Fail |
 |---|---|---|---|---|
@@ -42,6 +44,7 @@ and browser (docs/login-system-requirements.md, L1 to L3 and L11):
 | 3 | Enter another person's credentials, with a session open | Refused | | |
 | 4 | The same, after logging out of the login system only | Refused by qms-signer as the wrong person; QA and IT security alerted | | |
 | 5 | Repeat the forced login twice, minutes apart | The login time in the evidence changes (for SAML, see the note on Keycloak in L3) | | |
+| 6 | Read what the login system sent: `git cat-file blob ev/<hash>` for one signature by each method, decoding the ID token's middle part or reading the SAML Response (L17) | Only attributes the institute accepts in its permanent record.  If not, central IT narrows what it releases to qms-signer, and this step is repeated before the first real signature | | |
 
 Record the identity provider, its version and the configuration tested:
 `[details]`.  Repeat this test whenever central IT changes the login
@@ -54,6 +57,7 @@ system, and at periodic review (WI-003).
 | 1 | Restore the latest backup onto a test server, as `deploy/README.md` says | The service starts | | |
 | 2 | `qms-signer audit-verify` | The chain intact; the anchors match | | |
 | 3 | `qms-signer audit-report --doc <dummy>` | The login evidence checks out | | |
+| 4 | Sign a new dummy change | The signature counts, with no new confirmation asked for: the restored service knows the confirmed key from the repository | | |
 
 Deviations: `[none, or each with its investigation, resolution and
 retest]`

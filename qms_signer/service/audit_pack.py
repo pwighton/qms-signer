@@ -1,6 +1,6 @@
 """The audit pack (design plan, *Tools for audits*): what QA hands an
 auditor about the signings in scope, made on the service's server because
-it needs the audit log and the evidence store.
+it needs the audit log.
 
 `qms-signer audit-report` selects signatures by document, pull request,
 person or dates, and writes a folder:
@@ -11,15 +11,12 @@ person or dates, and writes a folder:
 - `signature-report-<document>.md`: the signature report, with history,
   for each document in scope.
 
-Stored login replies are checked for their signature and their link to the
-signing, not for their validity window, which has long passed: an OIDC ID
-token against the provider's keys as stored, with the intent's ID as its
-nonce; a SAML Response against the provider's metadata as stored,
-answering a request that carries the intent's ID.  Other people's failed
-logins are left out unless they fall within the selection.
+Each signature's login is checked again as the verifier checks it
+(core/logincheck.py): the login system's reply, from the repository,
+against a key the confirmer recorded, and its link to the signing.  Other
+people's failed logins are left out unless they fall within the selection.
 """
 
-import base64
 import csv
 import io
 import json
@@ -29,15 +26,14 @@ from pathlib import Path
 
 from .. import __version__
 from ..core import report as sig_report
-from ..core import loginevidence, sshsig
-from ..core.errors import FormatError, QmsError, ToolError
+from ..core import logincheck, sshsig
+from ..core.errors import FormatError, PolicyError, ToolError
 from ..core.report import md
 from ..core.tagformat import parse_message, parse_tag_object, format_time
-from ..core.verify import verify_ref
-from . import anchor, audit, evidence
+from ..core.verify import Verifier, verify_ref
+from . import anchor, audit
 
 SIG_PREFIX = "refs/tags/sig/"
-LATER = 10 ** 9  # seconds: a stored reply's validity window is ignored
 
 
 @dataclass
@@ -111,94 +107,24 @@ def select_signatures(repo, full_name, sel):
 
 # --- the login evidence -----------------------------------------------------
 
-def _pairs(subject):
-    return dict(p.partition("=")[::2] for p in subject.split("; "))
-
-
-def _check_oidc(stored, rec):
-    from joserfc import jwt
-    from joserfc.jwk import KeySet
-    from .auth.oidc import SAFE_ALGORITHMS
-    token = jwt.decode(stored["reply"], KeySet.import_key_set(stored["jwks"]),
-                       algorithms=list(SAFE_ALGORITHMS))
-    claims = token.claims
-    wrong = []
-    if claims.get("nonce") != rec.intent_id:
-        wrong.append("its nonce is not this signing's intent")
-    if f"iss={claims.get('iss')}; sub={claims.get('sub')}" != (
-            rec.auth_subject):
-        wrong.append("it names another person than Auth-Subject")
-    if int(claims.get("auth_time", -1)) != int(rec.auth_time.timestamp()):
-        wrong.append("its auth_time differs from Auth-Time")
-    return wrong, (f"ID token signed by {claims.get('iss')}, verified "
-                   "against the provider's keys as stored")
-
-
-def _check_saml(stored, rec, saml_cfg):
-    from .auth import saml
-    sp = stored.get("sp_entity_id") or (saml_cfg and saml_cfg.sp_entity_id)
-    acs = stored.get("acs_url")
-    if not sp or not acs:
-        raise QmsError("the service's SAML entity ID is not known")
-    raw = base64.b64encode(stored["reply"].encode()).decode()
-    request_id = saml.in_response_to(raw)
-    client = saml.make_client(sp, acs, stored["idp_metadata"],
-                              stored["issuer"],
-                              saml_cfg and saml_cfg.xmlsec_binary,
-                              time_diff=LATER)
-    resp = client.parse_authn_request_response(
-        raw, saml.BINDING_HTTP_POST, outstanding={request_id: "/"})
-    wrong = []
-    if not (request_id or "").startswith(f"_{rec.intent_id}-"):
-        wrong.append("it answers a request for another signing")
-    want = _pairs(rec.auth_subject)
-    if want.get("issuer") != resp.issuer():
-        wrong.append("it comes from another provider than Auth-Subject")
-    elif "attribute" in want:
-        if resp.ava.get(want["attribute"]) != [want.get("value")]:
-            wrong.append("it names another person than Auth-Subject")
-    elif resp.name_id is None or resp.name_id.text != want.get("nameid"):
-        wrong.append("it names another person than Auth-Subject")
-    if int(saml.authn_instant(resp)) != int(rec.auth_time.timestamp()):
-        wrong.append("its AuthnInstant differs from Auth-Time")
-    return wrong, (f"Response signed by {resp.issuer()}, verified against "
-                   "the provider's metadata as stored")
-
-
-def check_evidence(repo, state_dir, rec, saml_cfg=None):
-    """(OK | PROBLEM | NONE, what was found) for one signature's login.
-
-    The reply and the intent are read from the repository's login evidence
-    object; the login system's keys, for now, from the evidence store."""
+def check_evidence(verifier, rec, gen_time=None):
+    """(OK | PROBLEM | NONE, what was found) for one signature's login: the
+    verifier's own check (core/logincheck.py), which reads the login
+    system's reply from the repository and checks it against a key the
+    confirmer recorded.  Nothing is taken from the service's server.
+    `gen_time` is the TSA's time for the signature."""
     if rec.auth_method == "forgejo":
         return "NONE", ("Forgejo password: no evidence from a third party "
                         f"({rec.auth_evidence})")
-    hexd = rec.auth_evidence.removeprefix("sha256:")
     try:
-        ev = loginevidence.load(repo, hexd)
-    except FormatError as e:
-        return "PROBLEM", f"no login evidence in the repository: {e}"
-    wrong = loginevidence.covers(ev, rec)
-    if wrong:
-        return "PROBLEM", "the login evidence: " + "; ".join(wrong)
-    try:
-        stored = evidence.load(state_dir, rec.auth_method, hexd)
-    except (OSError, ValueError):
-        return "PROBLEM", ("the login system's keys for "
-                           f"{rec.auth_evidence} are not in the evidence "
-                           "store")
-    stored["reply"] = ev.reply
-    try:
-        if rec.auth_method == "oidc":
-            wrong, what = _check_oidc(stored, rec)
-        else:
-            wrong, what = _check_saml(stored, rec, saml_cfg)
-    except Exception as e:  # any failure to verify is the finding
-        return "PROBLEM", f"the stored reply does not verify: {e}"
-    if wrong:
-        return "PROBLEM", "; ".join(wrong)
-    return "OK", what + "; matches Auth-Evidence, the intent (which lists " \
-        "this document, content and role), the person and the login time"
+        policy = verifier.policy_at(rec.policy_blob)
+    except PolicyError as e:
+        return "PROBLEM", f"not checked: the policy named in the record: {e}"
+    login = logincheck.check(verifier.repo, rec, policy, gen_time,
+                             verifier.login_keys)
+    if login.problems:
+        return "PROBLEM", "; ".join(login.problems)
+    return "OK", login.detail
 
 
 # --- the audit-log extract --------------------------------------------------
@@ -248,14 +174,19 @@ def build(svc, conn, full_name, sel, anchors, anchor_notes=()):
     mirror = svc.mirrors[full_name]
     pack = Pack(sel, full_name)
     pack.signatures = select_signatures(mirror.repo, full_name, sel)
+    from .reconcile import load_trusted
+    trust, config, errors = load_trusted(mirror.repo, mirror.branch_ref,
+                                         mirror.cfg.pins)
+    verifier = config and Verifier(mirror.repo, trust, config)
     for s in pack.signatures:
-        s.evidence = check_evidence(mirror.repo, svc.cfg.state_dir,
-                                    s.record, svc.cfg.auth.saml)
+        if not verifier:
+            s.evidence = ("PROBLEM", "; ".join(errors))
+            continue
+        checked = verifier.verify_signature(
+            mirror.repo.ref(f"refs/tags/{s.tag}"))
+        s.evidence = check_evidence(verifier, s.record, checked.gen_time)
     person_forge_id = None
     if sel.person:
-        from .reconcile import load_trusted
-        trust, config, _ = load_trusted(mirror.repo, mirror.branch_ref,
-                                        mirror.cfg.pins)
         person = config and config.registry.people.get(sel.person)
         person_forge_id = person.forge_user_id if person else None
     pack.entries = select_entries(conn, sel, pack.signatures,

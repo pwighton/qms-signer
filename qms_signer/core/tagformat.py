@@ -17,7 +17,10 @@ from datetime import datetime, timezone
 
 from .errors import FormatError
 
-FORMAT_VERSION = "1"
+# 2: a signature made with the institution login counts only with the login
+# system's reply in the repository, signed by a confirmed key
+# (core/logincheck.py).  Records of version 1 are not accepted.
+FORMAT_VERSION = "2"
 APPROVALS_V1 = "approvals-v1"
 WHOLE_FILE = "whole-file"
 CANONICAL_FORMS = (APPROVALS_V1, WHOLE_FILE)

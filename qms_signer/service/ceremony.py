@@ -25,6 +25,7 @@ class RowView:
     yours: bool = False
     can_sign: bool = False
     reason: str | None = None
+    waiting: bool = False  # signed; counts once the login key is confirmed
 
 
 @dataclass
@@ -74,14 +75,25 @@ def why_not(person, role, kind, mine, offered, config, now):
     return None
 
 
+def _mine(ds, person):
+    """The person's signatures on a document that count, or will once the
+    login system's key is confirmed."""
+    if person is None:
+        return []
+    return [c for c in [r.filled_by for r in ds.rows if r.filled_by]
+            + ds.waiting if c.person_id == person.id]
+
+
 def document_view(pull, ds, person, now):
     view = DocView(ds)
-    counted = [r.filled_by for r in ds.rows if r.filled_by]
-    mine = [c for c in counted if person and c.person_id == person.id]
+    mine = _mine(ds, person)
+    waiting = list(ds.waiting)
     offered = set()
     for i, row in enumerate(ds.rows):
         rv = RowView(row.role, row_anchor(ds, i))
         c = row.filled_by
+        w = None if c else next((s for s in waiting if s.role == row.role),
+                                None)
         if c:
             rv.signer = pull.person_name(c.person_id)
             rv.signed_at = c.gen_time
@@ -89,6 +101,14 @@ def document_view(pull, ds, person, now):
         elif ds.problems:
             rv.reason = ("This document cannot be signed until its problems "
                          "are fixed")
+        elif w:
+            waiting.remove(w)
+            rv.waiting = True
+            rv.yours = w in mine
+            rv.reason = (f"Signed by {pull.person_name(w.person_id)}"
+                         + (" (you)" if rv.yours else "") + "; the signature "
+                         "counts once the login system's signing key is "
+                         "confirmed, usually within a few minutes")
         else:
             rv.reason = why_not(person, row.role, ds.kind, mine, offered,
                                 pull.config, now)
@@ -132,14 +152,15 @@ def plan(pull, person, wanted, now):
         if ds.problems:
             raise CannotSign(f"{ds.label} cannot be signed: "
                              + "; ".join(ds.problems))
-        mine = [r.filled_by for r in ds.rows
-                if r.filled_by and r.filled_by.person_id == person.id]
-        mine += planned.get(path, [])
+        mine = _mine(ds, person) + planned.get(path, [])
         reason = why_not(person, role, ds.kind, mine, set(), pull.config,
                          now)
         if reason:
             raise CannotSign(f"{ds.label}, {role}: {reason}")
-        if not any(r.role == role and r.filled_by is None for r in ds.rows):
+        free = sum(1 for r in ds.rows
+                   if r.role == role and r.filled_by is None) - sum(
+            1 for s in ds.waiting if s.role == role)
+        if free < 1:
             raise CannotSign(f"{ds.label}: every {role} row is signed "
                              "already")
         planned.setdefault(path, []).append(

@@ -90,6 +90,18 @@ Restoring the service after a failure is described in
   housekeeping event, in which each entry carries a fingerprint of the
   one before.
 
+- **Confirmation**: The confirmer's signed and timestamped record, kept
+  in the QMS repository as a `loginkey/` tag, that the institution login
+  published a given signing key and that the key verifies a login reply.
+  A signature made with the institution login counts only once the key
+  behind its login evidence has a confirmation.
+
+- **Confirmer**: A small program of the qms-signer release, run by the
+  Forgejo administrator on a machine and with a key that the
+  administrator of the qms-signer server does not control. It fetches
+  the institution login's published signing keys and records the
+  confirmations.
+
 - **Genesis record**: The signed record by which Executive Management and
   the QA Representative approve the first version of the four `.qms/`
   files of a repository, by their fingerprints (Appendix A).
@@ -100,7 +112,11 @@ Restoring the service after a failure is described in
   through a chain of signed changes from them.
 
 - **Key custodian**: A person who holds the custody copy of the signing
-  key and is responsible for its safekeeping.
+  key, or of the confirmer's key, and is responsible for its safekeeping.
+
+- **Login evidence**: The institution login's own signed reply to a
+  forced login, kept whole in the QMS repository as an `ev/` tag,
+  together with the record of exactly what the person asked to sign.
 
 - **Signing key**: qms-signer's private key, with which it signs every
   signature record. Its public half is in `.qms/allowed_signers`.
@@ -128,14 +144,23 @@ Restoring the service after a failure is described in
 | Executive Management | Appoints the System Owner of qms-signer and the key custodians; signs the genesis record with the QA Representative; signs the certification to FDA (Section 5.1.8) |
 | System Owner of qms-signer | Installs, runs and changes qms-signer and its server; handles alerts with the QA Representative; keeps the backups and the custody arrangements working; conducts the periodic review (SOP-004 Section 4.2) |
 | QA Representative | Agrees the settings in Section 5.1.1; signs the genesis record; approves the validation and every change; reads and acts on alerts; runs the monthly independent check (Section 5.7) |
-| Key custodians | Hold the custody copy of the signing key (Section 5.5). By default the System Owner and one other person named by Executive Management |
-| Forgejo administrator | Applies and maintains the Forgejo settings in Section 5.4 |
+| Key custodians | Hold the custody copy of the signing key (Section 5.5). By default the System Owner and one other person named by Executive Management. The custody copy of the confirmer's key is held by the Forgejo administrator or a custodian who is not the System Owner |
+| Forgejo administrator | Applies and maintains the Forgejo settings in Section 5.4; installs and runs the confirmer, and keeps its key (Section 5.5) |
 | Central IT (internal or external provider) | Runs the institution login to the requirements agreed in Section 5.1.2 |
 
 Where possible, the administrators of Forgejo, of the qms-signer server
 and of the institution login, and the key custodians, **SHOULD** be
 different people, so that no one person can both change records and
 defeat the checks on them.
+
+In particular, the administrator of the qms-signer server and the
+Forgejo administrator **SHOULD** be different people. The first holds
+the signing key and the second the confirmer's key. One person holding
+both can create a signature in another person's name alone; held
+separately, that takes the two acting together (21 CFR 11.200(a)(3)).
+Where one person holds both roles, the validation plan's risk assessment
+**SHALL** record it as an accepted risk, since no check in qms-signer
+then stands between that person and a signature in another's name.
 
 ## 5.0 PROCEDURE
 
@@ -157,6 +182,7 @@ validation plan:
 | Audit-log anchor | At most daily, only after new activity | A longer interval leaves more recent entries open to undetected rewriting by someone with access to the server |
 | Forgejo settings check | Weekly, with a read-only token | Without the token on the server, it is run by hand quarterly and after every change |
 | Backups | Daily, 14 kept, copied off the server | Each backup holds the audit log and login evidence; the signing key is not in them |
+| Confirmer | Asked at once, then 2 and 10 minutes later; QA alerted 10 minutes after the last request | The first signature with a key of the institution login not yet confirmed waits until its confirmation, normally a few minutes. As delivered |
 | Alert recipients | QA and IT security | Addresses in the configuration's `[notify]` section |
 | Lockout | 5 failures in 15 minutes lock signing for 30 minutes | As delivered |
 
@@ -172,8 +198,13 @@ a written arrangement covering the same points:
   including that a forced login always asks for the password, that
   repeated wrong passwords lock the account and are reported to IT
   security, and that QA is given notice before any change to the
-  authentication settings. For SAML, central IT can register qms-signer
-  by importing its metadata from `https://[qms-signer address]/auth/saml/metadata`.
+  authentication settings. It **SHALL** also cover the two requirements
+  that concern the login evidence: that the login system's published
+  signing keys can be fetched by the confirmer and stay published for at
+  least 30 minutes after last use, and which attributes about a person
+  the login system releases to qms-signer (Section 5.1.7). For SAML,
+  central IT can register qms-signer by importing its metadata from
+  `https://[qms-signer address]/auth/saml/metadata`.
 - **Each TSA provider**, for the timestamping service and notice of
   changes to its certificates.
 - **Any provider hosting the server or Forgejo.**
@@ -185,7 +216,15 @@ a written arrangement covering the same points:
 2. During installation the System Owner creates the signing key, records
    its fingerprint, makes the custody copy (Section 5.5), and gives the
    QA Representative the line for `.qms/allowed_signers`.
-3. qms-signer then runs with no repository configured: signers can enrol,
+3. The Forgejo administrator installs the confirmer, following the
+   section on the confirmer in the installation guide: its account and
+   private repository in Forgejo, its workflow and runner, and its key.
+   The Forgejo administrator records the key's fingerprint, makes its
+   custody copy (Section 5.5), and gives the QA Representative the
+   confirmer's line for `.qms/allowed_signers`. The System Owner takes no
+   part in this step and is given no access to the confirmer's machine,
+   repository or key.
+4. qms-signer then runs with no repository configured: signers can enrol,
    and nothing can be signed.
 
 #### 5.1.4 Enrolment, the Documents and the `.qms/` Files
@@ -199,9 +238,12 @@ a written arrangement covering the same points:
 3. The QA Representative prepares the four `.qms/` files of the QMS
    repository through ordinary pull requests: the signing policy, with a
    kind for each type of controlled document (including `WI-*.md` for
-   these WIs); the signer registry, granting roles for each kind and the
-   QA Representative's role for `qms-config` too; `allowed_signers` with
-   the line from Section 5.1.3; and `tsa-roots.pem` with the TSAs'
+   these WIs) and, under `login_systems`, the institution login exactly
+   as central IT registered qms-signer with it (the System Owner
+   provides the values); the signer registry, granting roles for each
+   kind and the QA Representative's role for `qms-config` too;
+   `allowed_signers` with the two lines from Section 5.1.3, the signing
+   key's and the confirmer's; and `tsa-roots.pem` with the TSAs'
    certificates. Nothing is signed yet, and nothing is in effect.
 
 #### 5.1.5 Genesis Record
@@ -217,6 +259,10 @@ a written arrangement covering the same points:
 4. The System Owner enters the pins in qms-signer's configuration, and
    the QA Representative keeps a copy of them for the verifier (Section
    5.7). Both are checked against the genesis record.
+5. The Forgejo administrator enters the pins in the confirmer's
+   repository, copying them from the signed genesis record itself and
+   not from the System Owner, and the QA Representative checks them
+   against the record.
 
 From then on, any change to the `.qms/` files needs the QA
 Representative's signature (WI-002).
@@ -224,9 +270,10 @@ Representative's signature (WI-002).
 #### 5.1.6 Adding the Repository
 
 The System Owner and the Forgejo administrator follow Part 2 of the
-installation guide: access for qms-signer's accounts, the repository's
-protections, merge styles and webhook, the configuration, and the Forgejo
-settings check, until it reports no problems.
+installation guide: access for qms-signer's accounts and the confirmer's,
+the repository's protections, merge styles and webhook, the
+configuration, and the Forgejo settings check, until it reports no
+problems.
 
 #### 5.1.7 Validation Before First Use
 
@@ -236,6 +283,18 @@ approved by the System Owner and the QA Representative; the
 installation, operational and performance qualifications, including the
 login-system test (PQ-03) from a signer's usual computer; and the
 validation report.
+
+The login evidence is permanent: the institution login's reply to each
+signing login is stored whole in the QMS repository, readable by everyone
+who can read the repository and included in every archive, and it cannot
+be shortened afterwards without the signatures made at that login ceasing
+to count. As part of PQ-03, and before the first real signature, the QA
+Representative and central IT therefore **SHALL** read what the
+institution login actually sends, decide whether each item about a person
+is acceptable in a permanent record (considering applicable privacy law),
+and, where it is not, have central IT reduce what is released to
+qms-signer and repeat the test. The outcome is recorded in the validation
+report.
 
 #### 5.1.8 Certification to FDA
 
@@ -273,6 +332,9 @@ per SOP-010.
 | `qms-signer: problems fixed in` | The problems reported earlier are gone | Record the outcome in the incident |
 | `qms-signer: a new signature does not verify` | A signature just made failed qms-signer's own check | Pause signing; the System Owner checks the configuration and the signing key against `.qms/allowed_signers` |
 | `qms-signer: a signing's outcome is not known` | Forgejo did not confirm whether a signing's tags arrived | Check the pull request's qms-signer comment and status; tell the signer whether to sign again |
+| `qms-signer: the login system's signing key was confirmed` | The first signing with the institution login: its key was recorded by the confirmer | None; keep the email |
+| `qms-signer: the login system's signing key changed and was confirmed` | The institution login has a new signing key, and the confirmer recorded it | None if central IT changes keys routinely; keep the email. If the change is unexpected, ask central IT whether they made it |
+| `qms-signer: a login could NOT be confirmed` | A signature is waiting because the key behind its login evidence was not confirmed within about 20 minutes | Ask the Forgejo administrator to look at the confirmer's workflow runs. If the confirmer or its runner was not working, the administrator restores it and the System Owner runs `qms-signer confirm-keys`. If a run reports that the reply does not verify with any published key, treat it as possible misuse (WI-002 Section 5.5) and involve central IT and IT security: the signature does not count, and the document is signed again after a new commit |
 | `qms-signer: audit log anchored` | An anchor was made | Keep the email (Section 5.3) |
 | `qms-signer: Forgejo settings check:` | The weekly settings report | Review it; have the Forgejo administrator correct any problem; keep the report |
 | `qms-signer: Forgejo settings check could not run` | The weekly check failed | The System Owner restores it and runs the check by hand |
@@ -299,7 +361,10 @@ Signing receipts need no action unless the signer did not expect them
 The settings qms-signer depends on are listed in the qms-signer Design
 Specification, Section 12: the repository's tag and branch protection,
 the webhook, `qms-bot`'s access, the merge styles and the related Forgejo
-server settings.
+server settings; and, for the confirmer, the protection of its
+`loginkey/` tags, Actions switched off in the QMS repository, and
+`qms-bot` able to start the confirmer's workflow but not to read or
+change the confirmer's repository.
 
 - The Forgejo administrator applies them when a repository is added
   (Section 5.1.6) and **SHALL NOT** change them without change control
@@ -350,6 +415,28 @@ decides:
    `.qms/allowed_signers`, so earlier signatures can still be checked.
 
 A key that is lost or may have been exposed is handled per WI-005.
+
+**The confirmer's key.** The confirmer's key exists as a secret of the
+confirmer's repository in Forgejo and in one custody copy. The custody
+rules above apply to it, with these differences:
+
+- its custody copy is held by the Forgejo administrator or another key
+  custodian who is not the administrator of the qms-signer server, and
+  is stored apart from the custody copy of the signing key: `[custody
+  method and location]`;
+- the System Owner **SHALL NOT** be given the key, its custody copy, or
+  access to the confirmer's repository, runner or machine;
+- at each periodic review, its fingerprint is compared with the
+  confirmer's line in `.qms/allowed_signers`.
+
+It is rotated on the same occasions as the signing key, and when the
+Forgejo administrator changes. The Forgejo administrator creates the new
+key; the QA Representative changes `.qms/allowed_signers` through a
+signed pull request, adding the new line (`qms-login-confirmer`, with
+`valid-after`) and `valid-before` to the old line; at the switch time the
+Forgejo administrator replaces the secret in the confirmer's repository.
+The old public key stays in the file, so earlier confirmations can still
+be checked. Confirmations already made are not made again.
 
 ### 5.6 Backups
 
@@ -409,7 +496,12 @@ with the QA Representative:
 - The periodic review of signers (WI-002 Section 5.7);
 - The latest restore test (Section 5.6);
 - A repeat of the login-system test (PQ-03 of the validation package);
-- The custody copy of the signing key (Section 5.5);
+- The custody copies of the signing key and of the confirmer's key
+  (Section 5.5), and that the two are still held by different people;
+- The confirmation emails since the last review, against central IT's
+  account of when the institution login changed its signing keys;
+- Whether what the institution login releases to qms-signer has changed
+  (Section 5.1.7);
 - The validity of the TSAs' certificates and of the agreements in
   Section 5.1.2;
 - Whether qms-signer's intended use or classification has changed.
@@ -421,8 +513,8 @@ completion.
 
 When qms-signer is retired (SOP-004 Section 4.9), the System Owner and
 the QA Representative make a final archive of every repository (WI-004),
-which carries the audit log and the login evidence, and confirm that it
-checks out. The
+which carries the audit log, the login evidence and the confirmations,
+and confirm that it checks out. The
 genesis records, the pins and the public keys are kept with it for the
 retention period.
 
@@ -457,7 +549,9 @@ describes.
 | `.qms/allowed_signers` blob ID | |
 | `.qms/tsa-roots.pem` blob ID | |
 | qms-signer's signing key fingerprint (from `allowed_signers`) | |
-| Statement | We have reviewed the four files identified above and approve them as the first trusted version of the signing policy, the signer registry, the signing service's key and the trusted timestamping authorities for this repository. |
+| The confirmer's key fingerprint (from `allowed_signers`), as reported by the Forgejo administrator | |
+| Institution login named in the policy's `login_systems` (issuer or entity ID) | |
+| Statement | We have reviewed the four files identified above and approve them as the first trusted version of the signing policy, the signer registry, the keys of the signing service and of the confirmer, and the trusted timestamping authorities for this repository. |
 | Executive Management: name, signature and date | |
 | QA Representative: name, signature and date | |
 

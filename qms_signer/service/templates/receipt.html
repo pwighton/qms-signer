@@ -19,6 +19,12 @@ been emailed to you, with a copy to QA.</p>
   {% endfor %}
   </tbody>
 </table>
+{% if waiting %}
+<p class="notice">The login system signed your login with a key that
+qms-signer has not seen confirmed before.  Your signature counts once the
+key is confirmed, which usually takes a few minutes; the signing page shows
+when it has.  You do not need to do anything.</p>
+{% endif %}
 <p><a href="{{ back }}">Back to the signing page</a> &middot;
 <a href="{{ pull_url }}">The pull request in Forgejo</a></p>
 {% endblock %}

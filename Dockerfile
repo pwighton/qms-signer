@@ -24,6 +24,10 @@ COPY qms_signer ./qms_signer
 RUN pip install --no-cache-dir pip==26.2.1 \
  && pip install --no-cache-dir --uploaded-prior-to 2026-10-15T00:00:00Z \
         '.[service,saml]'
+# The package files an archive's verifier checks SAML logins with: the
+# versions just installed, for `qms-signer export` to copy into archives.
+ENV QMS_VERIFIER_PACKAGES=/opt/qms-verifier-packages
+RUN qms-signer verifier-packages ${QMS_VERIFIER_PACKAGES}
 COPY deploy ./deploy
 COPY demo ./demo
 

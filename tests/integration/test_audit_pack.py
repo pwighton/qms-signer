@@ -7,16 +7,23 @@ import re
 
 from joserfc.jwk import RSAKey
 
+from qms_signer.core.verify import Verifier
 from qms_signer.service import audit, audit_pack, evidence
+from qms_signer.service.reconcile import load_trusted
 
 from tests.integration.test_service_oidc import SUB, sign_with  # noqa: F401
 from tests.integration.test_service_oidc import site  # noqa: F401
+from tests.support.demo import ISS
 from tests.support.service import FULL
 
 
 def check(h, record):
-    return audit_pack.check_evidence(h.svc.mirrors[FULL].repo,
-                                     h.cfg.state_dir, record)
+    mirror = h.svc.mirrors[FULL]
+    mirror.sync_tags()
+    trust, config, _ = load_trusted(mirror.repo, mirror.branch_ref,
+                                    mirror.cfg.pins)
+    return audit_pack.check_evidence(Verifier(mirror.repo, trust, config),
+                                     record)
 
 
 def pack_for(h, **sel):
@@ -24,16 +31,27 @@ def pack_for(h, **sel):
                             audit_pack.Selection(**sel), [])
 
 
-def test_a_signing_by_oidc_checks_out_in_the_pack(site, tmp_path):
+def test_a_signing_by_oidc_checks_out_in_the_pack(site, tmp_path,
+                                                  confirm_logins):
     h = site
     sign_with(h)  # Bob signs SOP-002 as Approver
+    # Until the confirmer has recorded the login system's key, the login
+    # is not established.
+    [s] = pack_for(h, doc="SOP-002").signatures
+    assert s.evidence == ("PROBLEM", "the login system's reply is not "
+                          f"signed by a confirmed key of {ISS}")
+    confirm_logins(h)
+    h.check(1)  # the worker fetches the confirmation
     pack = pack_for(h, doc="SOP-002")
     [s] = pack.signatures
     assert (s.record.signer_id, s.record.role) == ("p-bob", "Approver")
     status, detail = s.evidence
     assert status == "OK", detail
-    assert "verified against the provider's keys as stored" in detail
-    # The provider rotates its keys: the stored ones still check the token.
+    assert re.match(r"ID token signed by \S+, verified with its key "
+                    r"[0-9a-f]{16} \(confirmed [0-9T:Z-]+, tag "
+                    r"loginkey/oidc/[0-9a-f]{64}\)", detail)
+    # The provider rotates its keys: the confirmed one still checks the
+    # token.
     h.idp.key = RSAKey.generate_key(2048, parameters={"kid": "k2"})
     assert check(h, s.record)[0] == "OK"
     events = [e["event"] for e in pack.entries]
@@ -48,29 +66,33 @@ def test_a_signing_by_oidc_checks_out_in_the_pack(site, tmp_path):
     assert len(paths[1].read_text().splitlines()) == 4  # a header, 3 rows
 
 
-def test_the_reply_is_read_from_the_repository(site):
+def test_nothing_is_taken_from_the_services_server(site, confirm_logins):
+    """The reply is read from the repository and checked with the key the
+    confirmer recorded: the evidence store on the server plays no part."""
     h = site
     sign_with(h)
+    confirm_logins(h)
     [s] = pack_for(h, doc="SOP-002").signatures
     hexd = s.record.auth_evidence.removeprefix("sha256:")
-    # The server's copy of the reply no longer matters...
     path = evidence.path_for(h.cfg.state_dir, "oidc", hexd)
     stored = json.loads(path.read_text())
     stored["reply"] = stored["reply"][:-2] + "AA"
     path.write_text(json.dumps(stored))
     assert check(h, s.record)[0] == "OK"
-    # ... but its copy of the login system's keys still does, for now.
     path.unlink()
-    status, detail = check(h, s.record)
-    assert status == "PROBLEM" and "keys" in detail
+    assert check(h, s.record)[0] == "OK"
 
 
-def test_a_signature_without_its_evidence_object_is_a_problem(site):
+def test_a_signature_without_its_evidence_object_is_a_problem(
+        site, confirm_logins):
     h = site
     sign_with(h)
+    confirm_logins(h)
     [s] = pack_for(h, doc="SOP-002").signatures
     hexd = s.record.auth_evidence.removeprefix("sha256:")
+    assert check(h, s.record)[0] == "OK"
     h.svc.mirrors[FULL].repo.run("update-ref", "-d", f"refs/tags/ev/{hexd}")
+    h.remote_git("update-ref", "-d", f"refs/tags/ev/{hexd}")
     status, detail = check(h, s.record)
     assert status == "PROBLEM"
     assert f"ev/{hexd} is not in the repository" in detail

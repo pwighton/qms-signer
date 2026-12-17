@@ -128,6 +128,12 @@ def _check_login_systems(svc, full):
                   "(the issuer or entity ID, and the name it knows "
                   "qms-signer by, must be the same in both)")
             ok = False
+    if used and cfg.auth.auth_skew_s > config.policy.max_tsa_skew_s:
+        print(f"problem: {full}: [auth] auth_skew_s ({cfg.auth.auth_skew_s}"
+              " s) is larger than the policy's max_tsa_skew_s ("
+              f"{config.policy.max_tsa_skew_s} s), so a login the service "
+              "accepts could fail the verifier's check of the login time")
+        ok = False
     if used:
         from ..core import sshsig
         confirmers = [fp for p, fp, _ in sshsig.allowed_signer_fingerprints(
@@ -322,7 +328,9 @@ def cmd_export(args, cfg):
     from ..service.worker import Service
     try:
         out = export.make(Service(cfg), db.connect(cfg.db_path),
-                          args.folder, image=args.image, repos=args.repo)
+                          args.folder, image=args.image, repos=args.repo,
+                          packages=args.packages or os.environ.get(
+                              "QMS_VERIFIER_PACKAGES"))
     except export.ExportError as e:
         print(f"qms-signer: {e}", file=sys.stderr)
         return 1
@@ -332,11 +340,34 @@ def cmd_export(args, cfg):
     return 0
 
 
+def cmd_verifier_packages(args, cfg):
+    from ..service import verifier_packages
+    count = verifier_packages.download(args.folder)
+    print(f"{count} packages for Python {verifier_packages.PYTHON} written "
+          f"to {args.folder}; give it to `qms-signer export --packages`")
+    return 0
+
+
 def cmd_backup(args, cfg):
     from ..service import backup, db
     from ..service.worker import Service
     dest = backup.make(Service(cfg), db.connect(cfg.db_path), args.folder)
     print(f"backed up to {dest}")
+    return 0
+
+
+def cmd_confirm_keys(args, cfg):
+    from ..service import keyconfirm
+    from ..service.worker import Service
+    if cfg.confirm is None:
+        print("qms-signer: there is no [confirm] section", file=sys.stderr)
+        return 2
+    svc = Service(cfg)
+    conn = svc.connect()
+    reopened = keyconfirm.ask_again(svc, conn)
+    left = keyconfirm.sweep(svc, conn)
+    print(f"{reopened} requests asked again; {left} waiting for the "
+          "confirmer.  The worker records each confirmation as it arrives.")
     return 0
 
 
@@ -385,6 +416,13 @@ def main(argv=None):
                     "default, every one")
     ex.add_argument("--image", help="a saved container image to include "
                     "(docker save qms-signer:<version> -o FILE)")
+    ex.add_argument("--packages", metavar="FOLDER", help="the package "
+                    "files for checking SAML logins, made by "
+                    "`verifier-packages` (default: QMS_VERIFIER_PACKAGES)")
+    vp = sub.add_parser("verifier-packages", help="download the package "
+                        "files an archive's verifier checks SAML logins "
+                        "with")
+    vp.add_argument("folder", help="where to put them")
     bk = sub.add_parser("backup", help="back up the service's own state")
     bk.add_argument("folder", nargs="?", help="where (default: [backup] "
                     "folder)")
@@ -395,6 +433,8 @@ def main(argv=None):
                     "[forgejo_audit] token_file)")
     fa.add_argument("--email", action="store_true",
                     help="also record the run and email the report to QA")
+    sub.add_parser("confirm-keys", help="ask the confirmer again about the "
+                   "login-system keys it could not confirm")
     unlock = sub.add_parser("unlock", help="end a signing lockout")
     unlock.add_argument("username", help="the person's Forgejo username")
     args = parser.parse_args(argv)
@@ -402,6 +442,8 @@ def main(argv=None):
         level=logging.INFO, stream=sys.stderr,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
+        if args.command == "verifier-packages":  # needs no configuration
+            return cmd_verifier_packages(args, None)
         cfg = config_mod.load(_config_path(args))
         handler = {"serve": cmd_serve, "worker": cmd_worker,
                    "check-config": cmd_check_config,
@@ -411,6 +453,7 @@ def main(argv=None):
                    "backup": cmd_backup,
                    "audit-report": cmd_audit_report,
                    "export": cmd_export,
+                   "confirm-keys": cmd_confirm_keys,
                    "unlock": cmd_unlock}[args.command]
         return handler(args, cfg)
     except config_mod.ConfigError as e:

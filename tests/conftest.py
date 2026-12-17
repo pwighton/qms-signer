@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +7,16 @@ import pytest
 
 from tests.support.demo import SOP_002, DemoRepo, TestSigner
 from tests.support.tsa_server import LocalTsa
+
+
+# The verifier checks SAML replies with xmlsec1 (core/samlreply.py), which
+# it finds by QMS_XMLSEC1 or on PATH; the tests may have it elsewhere.
+try:
+    from tests.support.fake_saml import xmlsec_binary
+    if xmlsec_binary():
+        os.environ.setdefault("QMS_XMLSEC1", xmlsec_binary())
+except ImportError:  # without the saml extra
+    pass
 
 
 def _key(directory, name):
@@ -47,7 +58,7 @@ def local_tsa(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def signer(ssh_key, local_tsa):
-    return TestSigner(ssh_key.path, local_tsa.url)
+    return TestSigner(ssh_key.path, local_tsa.url, ssh_key.confirmer)
 
 
 @pytest.fixture
@@ -84,3 +95,58 @@ def signing_harness(tmp_path, make_demo, ssh_key, local_tsa):
                      signing={"key": ssh_key.path, "tsa": local_tsa.url})
     yield h
     h.fake.stop()
+
+
+@pytest.fixture
+def confirm_logins(tmp_path, ssh_key, local_tsa):
+    """Runs the confirmer, as its workflow would, on every login reply in
+    the harness's "Forgejo"; returns the outcomes."""
+    def run(h):
+        from qms_signer import confirm
+        from qms_signer.core.gitio import Repo
+        from tests.support.demo import ISS
+
+        def fetch(url):
+            if isinstance(getattr(h.idp, "metadata", None), str):
+                return h.idp.metadata.encode()
+            return confirm.http_get(url.replace(ISS, h.idp.internal))
+
+        path = tmp_path / "confirmer.git"
+        repo = Repo(path)
+        if not path.exists():
+            path.mkdir()
+            repo.run("init", "--quiet", "--bare")
+        repo.run("fetch", "--quiet", "--force", str(h.remote),
+                 "+refs/heads/main:refs/heads/main",
+                 "+refs/tags/*:refs/tags/*")
+        pins = next(iter(h.cfg.repos.values())).pins
+        return [confirm.confirm(
+            repo, "refs/heads/main", pins, tag.removeprefix("ev/"),
+            ssh_key.confirmer, [local_tsa.url], push_url=str(h.remote),
+            tagger="qms-confirm <qms-confirm@test>", fetch=fetch,
+            xmlsec_binary=os.environ.get("QMS_XMLSEC1"))
+            for tag in h.remote_git("tag", "-l", "ev/*").split()]
+    return run
+
+
+@pytest.fixture(scope="session")
+def verifier_packages(tmp_path_factory):
+    """A folder like the one `qms-signer verifier-packages` downloads, made
+    without the network: each package pysaml2 needs, zipped up from the
+    files installed here."""
+    import importlib.metadata
+    import zipfile
+    from qms_signer.service import verifier_packages as vp
+    folder = tmp_path_factory.mktemp("packages")
+    for pin in vp.pinned():
+        name, version = pin.split("==")
+        dist = importlib.metadata.distribution(name)
+        wheel = folder / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        with zipfile.ZipFile(wheel, "w") as z:
+            for f in dist.files or []:
+                path = Path(dist.locate_file(f))
+                if path.is_file() and ".." not in f.parts and (
+                        "__pycache__" not in f.parts):
+                    z.write(path, f.as_posix())
+    vp.write_requirements(folder)
+    return folder

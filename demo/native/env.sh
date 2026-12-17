@@ -16,6 +16,9 @@ export TSA_BIN=$opt/timestamp-server-2.1.4/timestamp-server
 export MAILPIT_BIN=$opt/mailpit-1.31.5/mailpit
 export RUNNER_BIN=$opt/forgejo-runner-13.3.0/forgejo-runner
 export QMS_XMLSEC1=$opt/xmlsec1-env/bin/xmlsec1
+# The package files an archive's verifier checks SAML logins with
+# (`qms-signer verifier-packages`); setup.sh downloads them once.
+export QMS_VERIFIER_PACKAGES=${QMS_VERIFIER_PACKAGES:-$opt/qms-verifier-packages}
 
 # Ports.  QMS_NATIVE_PORT_OFFSET moves them all, so native mode can run
 # beside the compose demo (for example 10000: Forgejo on 13000).  Use the

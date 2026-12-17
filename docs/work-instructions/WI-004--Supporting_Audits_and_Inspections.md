@@ -39,8 +39,9 @@ Section 5.5, and
 ## 2.0 SCOPE
 
 This WI applies to the signature records produced by qms-signer, the
-records supporting them (the audit log and the login evidence), and the
-copies and archives made of them.
+records supporting them (the login evidence, the confirmations of the
+institution login's keys, and the audit log), and the copies and archives
+made of them.
 
 ## 3.0 REFERENCES, TERMS AND ACRONYMS
 
@@ -76,8 +77,13 @@ copies and archives made of them.
   set of signings, with their login evidence checked again and the
   audit-log entries concerned (Section 5.3).
 
-- **Login evidence**: The institution login's signed reply to each forced
-  login, kept by qms-signer with what is needed to check it later.
+- **Confirmation**: The record, made by the confirmer that the Forgejo
+  administrator runs, that the institution login published a given
+  signing key (WI-003). Login evidence is checked with confirmed keys.
+
+- **Login evidence**: The institution login's own signed reply to each
+  forced login, kept whole in the QMS repository with the record of
+  exactly what the person asked to sign.
 
 - **Signature report**: A report of every signature on the controlled
   documents at a given point, with every check and its result, made by
@@ -107,10 +113,11 @@ copies and archives made of them.
 |------|-------|-----------------------------|
 | The released document, with each signer's name, the meaning and the date and time in its Approvals table | QMS repository, `main` | Yes |
 | The signatures (`sig/` tags) and their timestamps (`ts/` tags) | QMS repository | No: read with the tools below |
+| The login evidence (`ev/` tags) and the confirmations of the institution login's keys (`loginkey/` tags) | QMS repository | No: read with the tools below |
 | The audit-log anchors (`audit/` tags) | QMS repository | No |
 | The signer registry and signing policy | QMS repository, `.qms/` | Yes |
 | The review discussion | Forgejo pull requests | Yes |
-| The audit log and the login evidence | qms-signer's server | No |
+| The audit log | qms-signer's server | No |
 
 Each signature names the exact content it applies to, which is the link
 between signature and record that 21 CFR 11.70 requires; the Approvals
@@ -135,14 +142,19 @@ qms-verify --repo <clone> --pins <pins file> report main
 - For each document it shows the ID, title, revision and path; for each
   signature the role, printed name, meaning, statement, the time given by
   the TSA, how the signer logged in, and the tags; and every check with
-  its result. A failed check is shown as a failure, never left out.
+  its result, including the check of the login: that the institution
+  login's own reply, signed with a confirmed key, names this person and
+  this signing. A failed check is shown as a failure, never left out.
+- Where signers log in with SAML, the computer that runs `qms-verify`
+  also needs the `xmlsec1` program and the pysaml2 library, as the
+  qms-signer installation has.
 - Its Result line reads OK only if every document is completely and
   validly signed.
 
 ### 5.3 Audit Pack
 
-The audit pack needs qms-signer's audit log and login evidence, so the
-System Owner makes it on qms-signer's server, at the QA Representative's
+The audit pack needs qms-signer's audit log, so the System Owner makes
+it on qms-signer's server, at the QA Representative's
 request:
 
 ```
@@ -178,8 +190,10 @@ qms-signer export <folder> [--repo <owner/name>]
 The archive holds, for each repository, the whole repository in one git
 bundle, the documents as plain text, the signature reports, and the pins,
 service key and TSA certificates the checks start from; the whole audit
-log and its status; the login evidence; the verifier, runnable with plain
-Python; and a manifest of every file, timestamped by the TSA. Its
+log and its status; the verifier, runnable with plain Python, with the
+package files it needs to check SAML logins where SAML is used; and a
+manifest of every file, timestamped by the TSA. The login evidence and
+the confirmations are inside the repository bundle. Its
 `README.md` describes it and `VERIFY.md` explains how to check the
 signatures, including by hand with standard tools.
 
@@ -223,7 +237,10 @@ which other formats can be produced on request.
 | "Give me a copy to take away." | An archive, or the parts of it in scope, certified per Section 5.5 |
 
 What the login evidence shows: who logged in, and that the login was made
-for that particular signing. That the login was fresh, with the password
+for that particular signing, in the institution login's own signed
+words, checked with a key that the confirmer, not the signing service,
+recorded. The administrator of the signing service therefore cannot have
+made it up alone. That the login was fresh, with the password
 entered, is shown by the validation of the institution login, not by the
 evidence itself. With the Forgejo password method there is no evidence
 from a third party.

@@ -97,9 +97,9 @@ This WI covers:
 |------|--------------------------------|
 | System Owner of qms-signer | Leads the technical recovery, records it as an incident, and conducts the yearly recovery test |
 | QA Representative | Assesses the effect on records, decides when signing resumes, and handles any nonconformance |
-| Key custodians | Restore or destroy the custody copy of the signing key as this WI requires |
+| Key custodians | Restore or destroy the custody copy of the signing key, or of the confirmer's key, as this WI requires |
 | Executive Management | Is informed of every recovery, approves interim measures (Section 5.2), and signs a new genesis record where Section 5.6 requires one |
-| Forgejo administrator | Restores Forgejo and the QMS repository's settings |
+| Forgejo administrator | Restores Forgejo and the QMS repository's settings; restores the confirmer and replaces its key (Sections 5.9 and 5.11) |
 | Central IT | Restores the institution login |
 
 ## 5.0 PROCEDURE
@@ -134,11 +134,13 @@ This WI covers:
 
 **Recovery priorities**, in order:
 
-1. Preserve the evidence: the audit log, the login evidence, the
-   repositories and the damaged state.
+1. Preserve the evidence: the audit log, the repositories (which hold
+   the signatures, the login evidence and the confirmations) and the
+   damaged state.
 2. Restore access to the released documents (Forgejo).
-3. Restore qms-signer's records (audit log and login evidence).
-4. Restore signing: the signing key, a TSA and the institution login.
+3. Restore qms-signer's records (the audit log).
+4. Restore signing: the signing key, a TSA, the institution login and
+   the confirmer.
 5. Restore the checks: the check of `main`, the tag check, the anchors
    and the Forgejo settings check.
 
@@ -154,9 +156,10 @@ in the incident record, when the System Owner has shown that:
 - `qms-signer forgejo-audit` reports no problems;
 - the signing key's fingerprint matches the key in `.qms/allowed_signers`
   and the key custody log;
-- where the server or the key was replaced, a test signing on the
-  throw-away repository used for the performance qualification has
-  succeeded and been checked with `qms-verify`.
+- where the server, the signing key, the confirmer or its key was
+  replaced, a test signing on the throw-away repository used for the
+  performance qualification has succeeded, has counted (it is not left
+  waiting for a confirmation), and has been checked with `qms-verify`.
 
 ### 5.4 qms-signer's Server or Data Lost or Damaged
 
@@ -182,11 +185,15 @@ What a restore loses, and what it does not:
   each anchor reported, with this explanation. Until qms-signer can record
   a restore in its audit log, these reports recur at every later
   `audit-verify` and are answered by the incident record.
-- **Login evidence for signings after the backup is lost.** The QA
-  Representative lists those signings (the signature report shows each
-  signing time) in the incident record, decides with the System Owner
-  whether any document should be signed again, and handles the event per
-  SOP-010.
+- **Login evidence is not lost.** The institution login's reply for each
+  signing, and the confirmations of its keys, are in the repository with
+  the signatures, and `qms-verify` checks them from there. qms-signer's
+  own copies of the replies made after the backup are lost; nothing is
+  checked from those copies.
+- **Requests to the confirmer made after the backup are forgotten.** A
+  signature left waiting for a confirmation at the time of the failure
+  is found again at the worker's next check, and the confirmer is asked
+  again.
 
 ### 5.5 Signing Key Lost, Custody Copy Available
 
@@ -213,7 +220,12 @@ re-established. This happens when:
   (WI-002 Section 5.6), for example because the QA Representative's
   Forgejo account or institution-login identity changed and no other QA
   Representative is recognised (Section 5.8);
-- no TSA trusted by `.qms/tsa-roots.pem` remains (Section 5.9).
+- no TSA trusted by `.qms/tsa-roots.pem` remains (Section 5.9);
+- the confirmer's key is lost with no custody copy, and the institution
+  login has since changed its signing key (Section 5.11);
+- the institution login itself was replaced or renamed (a new issuer or
+  entity ID) before the signing policy's `login_systems` was changed to
+  name it, so that no login the policy recognises can be made.
 
 1. The System Owner opens an incident record, and the QA Representative
    pauses signing.
@@ -226,7 +238,13 @@ re-established. This happens when:
    - for the registry, the QA Representative's new identity values, or a
      newly appointed QA Representative, in `.qms/signers.yaml`;
    - for the TSAs, the new TSA's certificates added to
-     `.qms/tsa-roots.pem`, with the old ones kept.
+     `.qms/tsa-roots.pem`, with the old ones kept;
+   - for the confirmer, the new key's line added to
+     `.qms/allowed_signers` (the Forgejo administrator creates the key),
+     with the lost key's line kept;
+   - for the institution login, its new entry under `login_systems` in
+     `.qms/policy.yaml`, with the old one kept, and the signers' new
+     identity values in `.qms/signers.yaml`.
 3. The change cannot be signed, so the Forgejo administrator merges it
    with the branch protection lifted for that merge only, and the incident
    record says so. qms-signer's check of `main` reports the unsigned
@@ -236,7 +254,9 @@ re-established. This happens when:
    stating the reason. The System Owner replaces the genesis pins in
    qms-signer's configuration, with any new key or TSA, and the QA
    Representative replaces their copy of the pins for the verifier. The
-   previous genesis record and pins are kept.
+   Forgejo administrator replaces the pins in the confirmer's repository,
+   from the new genesis record. The previous genesis record and pins are
+   kept.
 5. With the new pins, a signature counts only if the versions of the
    signer registry and signing policy it names are the ones in the new
    genesis record or later. qms-signer's check of `main` reports the
@@ -249,9 +269,11 @@ re-established. This happens when:
 This is disruptive, which is why the custody copy of the key is checked
 at every periodic review (WI-003 Section 5.5), a deputy QA Representative
 is enrolled (WI-002 Section 5.6), new identities are added before old ones
-are removed (WI-002 Section 5.3), and two TSAs are configured (WI-003
-Section 5.1.1). qms-signer does not yet support re-establishing trust in a
-way that keeps earlier signatures counting under the new pins.
+are removed (WI-002 Section 5.3), two TSAs are configured (WI-003
+Section 5.1.1), and central IT gives notice before changing the
+institution login (WI-003 Section 5.1.2). qms-signer does not yet support
+re-establishing trust in a way that keeps earlier signatures counting
+under the new pins.
 
 ### 5.7 Suspected Compromise of the Signing Key
 
@@ -343,6 +365,19 @@ breach of the server, or a lost or stolen custody copy):
   QA Representative may decide to enable the Forgejo password method for
   the duration, as a change per WI-003 Section 5.8, recognizing that it
   provides no evidence from a third party.
+- **The confirmer:** while the confirmer, its runner or its machine is
+  down, signing continues for as long as the institution login keeps the
+  signing key already confirmed, and nobody notices. A signature made
+  with a key not yet confirmed, as after the institution login changes
+  its keys, waits, and the QA Representative is alerted after about 20
+  minutes. The Forgejo administrator restores the confirmer per the
+  installation guide, and the System Owner then runs `qms-signer
+  confirm-keys`. If the institution login has withdrawn the key in the
+  meantime, the waiting signatures can never count: each document
+  affected gets a new commit with a small change and is signed again
+  (WI-001). The confirmer's machine holds no records, so nothing is
+  restored from backup: its workflow and the genesis pins are in its
+  repository in Forgejo, and its key is a secret there.
 - **The mail relay:** emails are not delivered. Alerts about `main` and
   the signature tags are tried again at each check, and their audit-log
   entries are written once they are sent; receipts, lockout alerts and
@@ -363,17 +398,72 @@ System Owner tests a restore without touching the production service
 2. Check its manifest (`sha256sum --check MANIFEST.sha256`) and that each
    repository bundle is complete (`git bundle verify`, inside a clone of
    the bundle).
-3. Restore the database and the login evidence into a separate folder,
+3. Restore the database into a separate folder,
    with a copy of the configuration whose state folder points there, and
    run `qms-signer audit-verify` against it. The chain **SHALL** be intact.
    An anchor made after the backup is reported as covering an entry
    missing from the log; that is expected, and no other problem is.
-4. Confirm that the stored login evidence for a sample of recent
-   signatures is present.
-5. Confirm that the custody copy of the signing key is readable and
-   matches `.qms/allowed_signers` (WI-003 Section 5.5).
+4. Clone a restored repository bundle and run `qms-verify report main`
+   on the clone with the QA Representative's copy of the genesis pins.
+   The Result line **SHALL** read OK, which shows that the signatures,
+   the login evidence and the confirmations were all restored.
+5. Confirm that the custody copies of the signing key and of the
+   confirmer's key are readable and match their lines in
+   `.qms/allowed_signers` (WI-003 Section 5.5).
 6. Record the test, its results and any corrective action, and give it to
    the QA Representative.
+
+### 5.11 The Confirmer's Key Lost or Possibly Exposed
+
+The confirmer's key signs the confirmations of the institution login's
+keys. It cannot make a signature: someone holding it can record a false
+login key, which is of use only together with the signing key.
+
+**Lost, custody copy available.** The key custodian retrieves the custody
+copy and the Forgejo administrator enters it again as the secret of the
+confirmer's repository. Its fingerprint is compared with the confirmer's
+line in `.qms/allowed_signers`, and the key custody log records the
+event.
+
+**Lost, no custody copy.** Confirmations already made stay valid, and
+signing continues while the institution login keeps its current signing
+key. The key is replaced as in WI-003 Section 5.5: the Forgejo
+administrator creates a new key, and the QA Representative adds its line
+to `.qms/allowed_signers` through a signed pull request. This **SHALL**
+be done promptly: once the institution login changes its signing key, no
+new signature counts until a confirmer's key is in force, including the
+signature on that pull request, and Section 5.6 then applies.
+
+**Possibly exposed** (for example a breach of the confirmer's machine or
+of Forgejo's stored secrets, or a lost custody copy):
+
+1. The Forgejo administrator disables the confirmer's workflow and opens
+   an incident record with the System Owner; the QA Representative pauses
+   signing.
+2. The Forgejo administrator and the QA Representative establish the
+   earliest time at which the key may have been copied.
+3. The QA Representative lists the `loginkey/` tags in the QMS
+   repository with their times (`git for-each-ref refs/tags/loginkey/`,
+   and `git cat-file -p` on each), and asks central IT to state, for each
+   key recorded since that time, whether the institution login published
+   it. A key central IT does not recognise is reported to IT security,
+   and the signatures whose login evidence it verifies are treated as
+   suspected misuse (WI-002 Section 5.5).
+4. The key is replaced as in WI-003 Section 5.5, with `valid-before` on
+   the old key's line set to the earliest time of step 2. After the
+   merge, confirmations made with the old key after that time no longer
+   count, and neither do the signatures that depend on them.
+5. For each genuine key among them, the Forgejo administrator removes
+   the old `loginkey/` tag from Forgejo (lifting its protection for the
+   moment), the System Owner removes the same tag from qms-signer's copy
+   of the repository, and the Forgejo administrator starts the
+   confirmer's workflow by hand for one login reply that the key signed.
+   If the institution login still publishes the key, it is confirmed
+   again and the signatures count again. If it does not, the documents
+   concerned are signed again (WI-001, with a small change to each
+   first).
+6. The QA Representative runs the independent check (WI-003 Section 5.7)
+   and handles the event per SOP-010.
 
 ## 6.0 TRAINING
 

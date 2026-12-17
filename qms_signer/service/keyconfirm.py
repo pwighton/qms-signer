@@ -65,11 +65,9 @@ def _config(mirror):
 
 
 def _confirmed(mirror, method, sha256):
-    trust, config = _config(mirror)
-    return loginkeys.confirmed(
-        mirror.repo, method, sha256, config.allowed_signers,
-        config.tsa_roots,
-        lambda blob: trust.allows(loginkeys.POLICY_PATH, blob))
+    _, config = _config(mirror)
+    return loginkeys.confirmed(mirror.repo, method, sha256,
+                               config.allowed_signers, config.tsa_roots)
 
 
 def _ask(svc, conn, row, now=None):
@@ -157,7 +155,7 @@ def _tell_qa(svc, subject, lines):
 def _done(svc, conn, row, found):
     rec = found.record
     conn.execute("UPDATE key_requests SET state = 'confirmed' WHERE repo = ? "
-                 "AND key_sha256 = ? AND state = 'pending'",
+                 "AND key_sha256 = ? AND state != 'confirmed'",
                  (row["repo"], row["key_sha256"]))
     audit.append(conn, "login_key.confirmed", repo=row["repo"],
                  method=row["method"], issuer=rec.issuer, key=rec.sha256,
@@ -209,8 +207,12 @@ def _gave_up(svc, conn, row):
               f"What to do: ask the forge's administrator to look at the "
               f"runs of the workflow {cc.workflow} in {cc.repository}.",
               "- If the workflow or its runner was not running, the "
-              "administrator starts it again; then the signer signs "
-              "again, unless the login system still publishes the key.",
+              "administrator starts it again.  Whoever runs qms-signer "
+              "then runs `qms-signer confirm-keys`, which asks again; the "
+              "signatures count once the key is confirmed.  If the login "
+              "system has changed its key in the meantime, the key can no "
+              "longer be confirmed: the document then needs a new commit "
+              "(any change to its text) and is signed again.",
               "- If a run says the reply does not verify with any key the "
               "login system publishes, treat it as a suspected misuse of a "
               "signature and report it to IT security: the reply did not "
@@ -218,17 +220,36 @@ def _gave_up(svc, conn, row):
               "the key."])
 
 
+def pending(conn):
+    """How many requests are waiting for the confirmer."""
+    return conn.execute("SELECT COUNT(*) FROM key_requests WHERE state = "
+                        "'pending'").fetchone()[0]
+
+
+def ask_again(svc, conn, now=None):
+    """Reopens the requests given up on (`qms-signer confirm-keys`), so
+    the next sweep asks the confirmer about them again.  Returns how many
+    were reopened."""
+    cur = conn.execute(
+        "UPDATE key_requests SET state = 'pending', asked = 0, created = ? "
+        "WHERE state = 'unconfirmed'", (now or time.time(),))
+    if cur.rowcount:
+        audit.append(conn, "login_key.asked_again", requests=cur.rowcount)
+    return cur.rowcount
+
+
 def sweep(svc, conn, now=None):
     """The worker's look at the requests still open: records the ones now
     confirmed, asks again where a retry is due, and gives up on the rest.
-    Returns the number still pending."""
+    A request given up on is still watched, in case its key is confirmed
+    later.  Returns the number still pending."""
     cc = svc.cfg.confirm
     if cc is None:
         return 0
     now = now or time.time()
     _note_missed(svc, conn)
-    rows = conn.execute("SELECT * FROM key_requests WHERE state = 'pending' "
-                        "ORDER BY created").fetchall()
+    rows = conn.execute("SELECT * FROM key_requests WHERE state != "
+                        "'confirmed' ORDER BY created").fetchall()
     synced = set()
     pending = 0
     for row in rows:
@@ -238,8 +259,8 @@ def sweep(svc, conn, now=None):
         current = conn.execute(
             "SELECT state, asked, last_asked FROM key_requests WHERE "
             "repo = ? AND reply = ?", (row["repo"], row["reply"])).fetchone()
-        if current["state"] != "pending":
-            continue  # confirmed with an earlier row for the same key
+        if current["state"] == "confirmed":
+            continue  # with an earlier row for the same key
         with mirror.lock():
             if row["repo"] not in synced:
                 mirror.sync_login_keys()
@@ -247,6 +268,8 @@ def sweep(svc, conn, now=None):
             found = _confirmed(mirror, row["method"], row["key_sha256"])
         if found:
             _done(svc, conn, row, found)
+            continue
+        if current["state"] != "pending":
             continue
         asked = current["asked"]
         if asked < len(cc.retry_after_s):

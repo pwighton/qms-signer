@@ -85,8 +85,8 @@ rotation.  SAML: assertions are signed, and the signing certificate is in
 the provider's metadata.
 
 Why: the signed reply is the evidence that the person logged in for the
-signing.  qms-signer keeps it with the keys or metadata as fetched at that
-moment, so it can still be checked after the provider changes them.
+signing.  It is kept in the QMS repository with the signature, and anyone
+with the repository can check it (L16 says with which keys).
 
 Checked: **S** (OIDC: `none` and symmetric algorithms are refused; SAML:
 an unsigned assertion, or one signed with a key not in the metadata, is
@@ -201,9 +201,82 @@ Checked: **A** and **C**.
 ### L15. Changes are announced
 
 Central IT tells the qms-signer administrator and QA before changing
-anything that affects L1 to L14, so the validation test can be repeated.
+anything that affects L1 to L14, L16 or L17, so the validation test can be
+repeated.  A routine change of signing keys needs no notice (L16).
 
 Checked: **A**.
+
+### L16. The confirmer can fetch the published keys
+
+A signature made with the institution login counts only once a second
+party, the confirmer, has recorded the key that signed the login system's
+reply.  The confirmer is a small program run by the administrator of the
+git server (Forgejo), not by whoever runs qms-signer.  It fetches the keys
+itself, over HTTPS, from the login system: for OIDC the discovery document
+(`<issuer>/.well-known/openid-configuration`) and the `jwks_uri` it names;
+for SAML the metadata address.  So:
+
+- those addresses are reachable from the confirmer's machine, with a TLS
+  certificate its system trusts;
+- the issuer (OIDC) or the entity ID and metadata address (SAML), and the
+  name the login system knows qms-signer by, are the ones in the signing
+  policy's `login_systems`.  If central IT changes any of them, the policy
+  must change first, by a signed pull request;
+- a key stays published for at least 30 minutes after it last signed a
+  reply.  The confirmer is asked at once, then 2 and 10 minutes later, so
+  a key withdrawn sooner might never be confirmed, and the signatures made
+  with it would not count.  Providers normally publish a retired key for
+  days.
+
+Why: whoever runs qms-signer holds its signing key and could otherwise
+write a signature record, and a login reply to match, signed with a key of
+their own.  With the confirmer, the reply must verify with a key the login
+system itself published, as seen by someone else.  Use of a signature by
+anyone but its owner then "requires collaboration of two or more
+individuals" (11.200(a)(3)).
+
+A change of signing keys at the login system needs nothing from anyone:
+the first signing with the new key waits a few minutes for its
+confirmation, and QA gets an email saying that a new key was confirmed.
+An email QA did not expect is worth a question to central IT.
+
+Checked: **S** (a reply that verifies with no published key is never
+confirmed, and QA is alerted), **C** (`qms-signer check-config` compares
+the configuration with the policy) and **V** (PQ-01: the first signature
+by each method waits, then counts).
+
+### L17. The reply holds only what the institute accepts in its record
+
+The login system's reply is stored whole and unchanged, in the QMS
+repository, for as long as the repository is kept.  Everyone who can read
+the repository can read it, and it goes into every archive.  It cannot be
+trimmed, at signing or later: a changed reply no longer matches the login
+system's signature, and the signatures made at that login stop counting.
+
+So what the reply holds is decided at the login system.  Typically:
+
+- an OIDC ID token holds the issuer, the person's identifier (`sub`),
+  qms-signer's client ID, the times of the login and of the token, the
+  intent ID, and a session ID; and often, depending on the client's
+  scopes and mappers, the person's name, username and email address;
+- a SAML Response holds the NameID and whichever attributes the provider
+  releases to qms-signer: at a university often the name, email address,
+  affiliation and entitlements.
+
+qms-signer needs the person's identifier (L6) and the login time (L3), and
+the second-factor claim if L13 applies.  Before the first real signature,
+the institute reads what its login system actually sends (PQ-03, step 6)
+and decides whether it accepts each item in a permanent record.  If not,
+central IT narrows what is released to qms-signer's client, which is a
+client of its own for this reason among others (L12), and the test is
+repeated.
+
+Why: the record is permanent and shared, and may hold personal data the
+institute has no reason to keep (data minimisation, for example under the
+GDPR, Article 5(1)(c)).
+
+Checked: **V** (PQ-03, step 6) and **C**, with central IT, at registration
+and after any change to the client.
 
 ## Per product
 
@@ -250,5 +323,10 @@ For each signature, the record states the login method, the person's
 identifier at the login system (`Auth-Subject`), the login time
 (`Auth-Time`), and the SHA-256 of the provider's signed reply
 (`Auth-Evidence`).  The reply itself (the OIDC ID token, or the SAML
-Response), with the provider's keys or metadata at that moment, is kept in
-qms-signer's evidence store, named by that SHA-256.
+Response) is kept in the repository, whole, under the tag `ev/` and that
+SHA-256, together with the intent: the record of exactly what the person
+asked to sign.  The key that signed the reply is kept in the repository
+too, in the confirmer's record of it, under a tag starting `loginkey/`.
+`qms-verify` checks every signature's login from these.  qms-signer also
+keeps a copy of each reply on its server, with the keys or metadata as it
+fetched them; nothing is checked from that copy.

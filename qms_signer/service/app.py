@@ -979,8 +979,8 @@ def _signing_routes(app):
             return _message("Nothing was signed", f"{e}.", back, 409)
         rows = [s.to_json() for s in done.signed]
         pull_url = f"{svc.cfg.forgejo_url}/{rec['repo']}/pulls/{rec['pull']}"
-        intents.finish(conn, intent_id, True, {"rows": rows,
-                                               "pull_url": pull_url})
+        intents.finish(conn, intent_id, True, {
+            "rows": rows, "pull_url": pull_url, "waiting": done.waiting})
         db.enqueue(conn, rec["repo"], "pull", rec["pull"])
         if done.reply_sha256:
             # If the login system's key has no confirmation yet, ask the
@@ -1014,5 +1014,6 @@ def _signing_routes(app):
         return render_template("receipt.html", intent=intent,
                                rows=intent.result["rows"],
                                pull_url=intent.result["pull_url"],
+                               waiting=intent.result.get("waiting"),
                                back=_pull_link(intent.record))
 

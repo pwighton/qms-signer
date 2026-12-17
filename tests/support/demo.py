@@ -1,14 +1,16 @@
 """A demo QMS repository and a test-only signing helper.
 
-The signing helper builds signature tags the way the service will (record,
+The signing helper builds signature tags the way the service does (record,
 SSH signature, timestamp tag), with overrides so tests can build the bad
-cases too.  It is not part of the package: the service's own signing code
-arrives in M4.
+cases too.  Each signature is made with an OIDC login at a login system of
+the helper's own: it writes the login evidence object, and, as the
+confirmer would, the confirmation of the login system's key.
 """
 
 import copy
 import dataclasses
 import hashlib
+import json
 import os
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -16,14 +18,17 @@ from pathlib import Path
 
 import yaml
 
-from qms_signer.core import sshsig, tsa
+from joserfc import jwt
+from joserfc.jwk import RSAKey
+
+from qms_signer.core import loginevidence, loginkeys, sshsig, tsa
 from qms_signer.core.docparse import (CONFIG_FILES, config_document,
                                       parse_document)
 from qms_signer.core.gitio import Repo
 from qms_signer.core.policy import parse_policy, parse_registry
 from qms_signer.core.tagformat import (Asset, SignatureRecord, SigTagName,
                                        build_tag_payload, format_message,
-                                       format_token_message)
+                                       format_time, format_token_message)
 from qms_signer.core import tablefill
 from qms_signer.core.trust import build_chain, pins_at
 from qms_signer.core.verify import document_for_fill, verify_ref
@@ -36,6 +41,7 @@ SOP_002 = "SOP-002--Document_and_Records_Controls_Procedure.md"
 QM_001 = "QM-001--QualityManual.md"
 ISS = "http://keycloak.localhost:8080/realms/demo"
 TAGGER = "qms-signer <qms-signer@demo.localhost>"
+CLIENT_ID = "qms-signer-oidc"
 
 POLICY = {
     "version": 1,
@@ -61,7 +67,7 @@ POLICY = {
     "methods_allowed": ["oidc", "saml", "forgejo"],
     "max_tsa_skew_s": 120,
     "login_systems": [
-        {"method": "oidc", "issuer": ISS, "client_id": "qms-signer-oidc"},
+        {"method": "oidc", "issuer": ISS, "client_id": CLIENT_ID},
         {"method": "saml", "entity_id": ISS,
          "metadata_url": f"{ISS}/protocol/saml/descriptor",
          "sp_entity_id": "qms-signer-saml"}],
@@ -112,16 +118,69 @@ def now():
 class TestSigner:
     __test__ = False  # not a pytest test class
 
-    def __init__(self, key_path, tsa_url):
+    def __init__(self, key_path, tsa_url, confirmer_key=None):
         self.key_path = Path(key_path)
         self.fingerprint = sshsig.fingerprint(self.key_path.with_suffix(".pub"))
         self.tsa_url = tsa_url
+        self.confirmer_key = confirmer_key and Path(confirmer_key)
+        # The helper's login system: the key that signs its ID tokens.
+        self.login_key = RSAKey.generate_key(2048, parameters={"kid": "t1"})
+
+    def login(self, repo, person, intent, when, *, key=None, claims=None):
+        """A login made for `intent` (a mapping): writes the login evidence
+        object and returns (the reply's SHA-256, the intent's ID)."""
+        text = json.dumps(intent, sort_keys=True, separators=(",", ":"))
+        oidc = dict(next(i for i in person.identities
+                         if dict(i)["method"] == "oidc"))
+        at = int(when.timestamp())
+        body = {"iss": oidc["iss"], "aud": CLIENT_ID, "azp": CLIENT_ID,
+                "sub": oidc["sub"], "iat": at, "exp": at + 300,
+                "auth_time": at, "nonce": loginevidence.sha256_hex(text)}
+        body.update(claims or {})
+        body = {k: v for k, v in body.items() if v is not None}
+        token = jwt.encode({"alg": "RS256", "kid": "t1"}, body,
+                           key or self.login_key)
+        data = loginevidence.build("oidc", token, text)
+        ev = loginevidence.parse(data)
+        if not repo.ref(f"refs/tags/{ev.tag}"):
+            repo.update_ref(f"refs/tags/{ev.tag}", repo.write_blob(data))
+        return ev.reply_sha256, ev.intent_id
+
+    def confirm(self, repo, policy_blob, reply_sha256, *, key=None,
+                confirmer_key=None, issuer=ISS, seen_at=None):
+        """Writes the confirmation of the login system's key, as the
+        confirmer would; returns the tag's name."""
+        der = loginkeys.jwk_to_der((key or self.login_key).as_dict(
+            private=False))
+        signing_key = confirmer_key or self.confirmer_key
+        record = loginkeys.KeyRecord(
+            method="oidc", issuer=issuer, key_id="t1", key_der=der,
+            source=f"{issuer}/certs", seen_at=seen_at or now(),
+            reply_sha256=reply_sha256, policy_blob=policy_blob,
+            confirmer_version="0.1.0", confirmer_key=sshsig.fingerprint(
+                signing_key.with_name(signing_key.name + ".pub")))
+        ref = f"refs/tags/{record.tag}"
+        if repo.ref(ref):
+            return record.tag
+        data = loginkeys.format_record(record)
+        token = tsa.request_token(self.tsa_url, data)
+        payload = build_tag_payload(
+            repo.write_blob(data), "blob", record.tag,
+            "qms-confirm <qms-confirm@demo.localhost>", now(),
+            format_token_message(token))
+        repo.update_ref(ref, repo.mktag(payload + sshsig.sign(
+            payload, signing_key, namespace=sshsig.CONFIRMER_NAMESPACE)))
+        return record.tag
 
     def sign(self, repo, commit, path, person, role_name, *, policy,
              policy_blob, registry_blob, overrides=None, message=None,
              tag_name=None, canonical=None, skip_ts=False, ts_data=None,
-             key_path=None, fingerprint=None):
-        """Creates the signature tag (and timestamp tag) for one row."""
+             key_path=None, fingerprint=None, intent=None, login=None,
+             confirm=True):
+        """Creates the signature tag (and timestamp tag) for one row.
+        `intent` replaces fields of the intent, `login` is passed to
+        `self.login`, and `confirm=False` leaves the login system's key
+        without a confirmation."""
         tree = {e.path: e for e in repo.ls_tree(commit)}
         content = repo.cat_blob(tree[path].oid)
         doc = (config_document(path, content) if path in CONFIG_FILES
@@ -137,6 +196,15 @@ class TestSigner:
         oidc = dict(next(i for i in person.identities
                          if dict(i)["method"] == "oidc"))
         t = now()
+        logged_in = t - timedelta(seconds=10)
+        reply, intent_id = self.login(repo, person, {
+            "version": 1, "created": format_time(t - timedelta(seconds=30)),
+            "person": person.id,
+            "items": [{"document": doc.doc_id, "blob": blob,
+                       "role": role.name}], **(intent or {})},
+            logged_in, **(login or {}))
+        if confirm and self.confirmer_key:
+            self.confirm(repo, policy_blob, reply)
         rec = SignatureRecord(
             document=doc.doc_id, title=doc.title, revision=doc.revision,
             path=path, canonical_form=doc.canonical_form, blob=blob,
@@ -152,8 +220,8 @@ class TestSigner:
             registry_blob=registry_blob, policy_blob=policy_blob,
             auth_method="oidc",
             auth_subject=f"iss={oidc['iss']}; sub={oidc['sub']}",
-            auth_time=t - timedelta(seconds=10),
-            auth_evidence="sha256:" + "0" * 64, intent_id="6f0d1a2b",
+            auth_time=logged_in,
+            auth_evidence=f"sha256:{reply}", intent_id=intent_id,
             batch_index=1, batch_size=1, service_version="0.1.0",
             service_key=fingerprint or self.fingerprint)
         if overrides:

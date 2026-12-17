@@ -10,11 +10,14 @@ them, and can be checked without Forgejo or qms-signer running.
   signature report with history, as Markdown and JSON; and the genesis
   pins, service keys and TSA roots needed to check them;
 - `audit/`: the whole audit log, one JSON entry per line, and its status;
-- `evidence/`: the stored login replies, with the keys or metadata needed
-  to check each;
+- `evidence/`: the service's own copies of the login replies, with the
+  login system's keys as it fetched them (the replies that count are in
+  the repository, under `ev/`);
 - `software/verifier/`: the verifier's source with PyYAML's pure-Python
   code, runnable with plain `python3`; with `--image`, the container image
   too;
+- `software/packages/`: when a repository uses a SAML login, the package
+  files the verifier needs to check SAML replies (verifier_packages.py);
 - `README.md`, `VERIFY.md` (what the signatures are and how to check
   them), and `MANIFEST.sha256`, timestamped by the TSA in `MANIFEST.tsr`.
 
@@ -24,8 +27,10 @@ personal data, so access to it is restricted like access to the server.
 
 import hashlib
 import json
+import platform
 import re
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import textwrap
@@ -39,13 +44,13 @@ import qms_signer
 
 from .. import __version__
 from ..core import report as sig_report
-from ..core import sshsig, tsa
+from ..core import loginkeys, samlreply, sshsig, tsa
 from ..core.docparse import CONFIG_FILES, parse_document
 from ..core.errors import QmsError, ToolError
 from ..core.gitio import Repo
 from ..core.trust import build_chain
 from ..core.verify import load_config, verify_ref
-from . import anchor, audit
+from . import anchor, audit, verifier_packages
 
 VERIFIER_FILES = ["__init__.py", "core", "cli/__init__.py",
                   "cli/verify_main.py"]
@@ -63,6 +68,8 @@ class RepoPart:
     documents: int
     example: str | None  # a signature tag, for VERIFY.md
     description: str  # Forgejo's description of the repository, or ""
+    saml: bool = False  # a SAML login system is named, or was used
+    login_example: str | None = None  # a signature made with OIDC or SAML
 
 
 def _copy_verifier(dest):
@@ -145,8 +152,46 @@ def _repository(svc, full, rc, dest, now):
             (dest / "tsa-roots.pem").write_bytes(config.tsa_roots)
             tags = [r.name.removeprefix("refs/tags/")
                     for r in repo.for_each_ref("refs/tags/sig/")]
+            saml = any(ls.method == "saml"
+                       for ls in config.policy.login_systems) or bool(
+                repo.for_each_ref(f"{loginkeys.PREFIX}saml/"))
+            with_login = [s.tag for d in result.documents
+                          for s in d.signatures
+                          if s.record and s.record.auth_method != "forgejo"]
     return RepoPart(dest.name, full, result.commit, len(result.documents),
-                    tags[0] if tags else None, description)
+                    tags[0] if tags else None, description, saml,
+                    with_login[0] if with_login else None)
+
+
+def _packages(source, dest):
+    """Copies the package files for checking SAML logins; returns what
+    VERIFY.md says they were made with."""
+    if not source:
+        raise ExportError(
+            "a repository uses a SAML login, so the archive needs the "
+            "package files its verifier checks SAML replies with: make "
+            "them once with `qms-signer verifier-packages FOLDER`, then "
+            "give `--packages FOLDER` (or set QMS_VERIFIER_PACKAGES)")
+    problems = verifier_packages.check(source)
+    if problems:
+        raise ExportError(f"the package files in {source} are not usable: "
+                          + "; ".join(problems))
+    dest.mkdir(parents=True)
+    for path in sorted(Path(source).iterdir()):
+        if path.suffix == ".whl" or path.name == (
+                verifier_packages.REQUIREMENTS):
+            shutil.copy2(path, dest / path.name)
+    binary = samlreply.xmlsec_binary() or "xmlsec1"
+    try:
+        out = subprocess.run([binary, "--version"], capture_output=True,
+                             text=True).stdout.split()
+        xmlsec = out[1] if len(out) > 1 else "unknown"
+    except OSError:
+        xmlsec = "unknown"
+    return {"python": verifier_packages.PYTHON, "xmlsec1": xmlsec,
+            "system": f"{platform.freedesktop_os_release().get('PRETTY_NAME')}"
+            if hasattr(platform, "freedesktop_os_release")
+            and Path("/etc/os-release").exists() else platform.platform()}
 
 
 def _audit(svc, conn, dest):
@@ -172,10 +217,13 @@ def _audit(svc, conn, dest):
     return problems
 
 
-def make(svc, conn, out_dir, image=None, now=None, repos=None):
+def make(svc, conn, out_dir, image=None, now=None, repos=None,
+         packages=None):
     """Writes one archive under `out_dir`, of `repos` or by default every
     repository; returns its folder.  The audit log and the evidence store
-    go in whole either way: the log's chain can only be checked whole."""
+    go in whole either way: the log's chain can only be checked whole.
+    `packages` is the folder of package files for checking SAML logins,
+    needed when a repository uses one."""
     cfg = svc.cfg
     if not cfg.repos:
         raise ExportError("no repositories are configured yet")
@@ -199,14 +247,21 @@ def make(svc, conn, out_dir, image=None, now=None, repos=None):
         shutil.copytree(evidence, out / "evidence")
     software = out / "software"
     _copy_verifier(software / "verifier")
+    made_with = None
+    if any(p.saml for p in parts):
+        try:
+            made_with = _packages(packages, software / "packages")
+        except ExportError:
+            shutil.rmtree(out)
+            raise
     image_ref = None
     if image:
         image = Path(image)
         shutil.copy2(image, software / image.name)
         image_ref = (image.name, *_image_ref(image))
-    (out / "VERIFY.md").write_text(verify_md(parts, image_ref))
+    (out / "VERIFY.md").write_text(verify_md(parts, image_ref, made_with))
     (out / "README.md").write_text(readme(cfg, parts, image_ref, now,
-                                          chain_problems))
+                                          chain_problems, made_with))
     manifest = _manifest(out)
     token = None
     for url in cfg.tsa_urls:
@@ -292,7 +347,7 @@ def _names(items):
             else items[0])
 
 
-def readme(cfg, parts, image_ref, now, chain_problems):
+def readme(cfg, parts, image_ref, now, chain_problems, made_with=None):
     names = [p.full_name for p in parts]
     what = (f"the repository {names[0]}, kept at {cfg.forgejo_url}"
             if len(parts) == 1 else
@@ -327,12 +382,15 @@ def readme(cfg, parts, image_ref, now, chain_problems):
             _wrap("`repo.bundle`: the whole repository in one file that "
                   "git can read: every version of every document, every "
                   "branch and pull request, and the tags that hold the "
-                  "signatures (`sig/`), their timestamps (`ts/`) and the "
-                  "audit-log anchors (`audit/`);", "  - "),
+                  "signatures (`sig/`), their timestamps (`ts/`), the "
+                  "login system's signed reply for each login (`ev/`), the "
+                  "confirmations of the login system's keys (`loginkey/`) "
+                  "and the audit-log anchors (`audit/`);", "  - "),
             _wrap(f"`documents/`: the {p.documents} controlled documents as "
                   "released, as plain Markdown files with their images, "
                   "and the `.qms/` files: the signer registry, the signing "
-                  "policy, the service's key and the TSA's certificates;",
+                  "policy, the keys of the service and of the confirmer, "
+                  "and the TSA's certificates;",
                   "  - "),
             _wrap("`signature-report.md`: the signature report made with "
                   "the archive, with every signature and the result of "
@@ -351,12 +409,21 @@ def readme(cfg, parts, image_ref, now, chain_problems):
               "and matches the anchors"
               + ("; **it found problems: read it first**." if chain_problems
                  else "."), "- "),
-        _wrap("`evidence/`: for each signing, the institution login's "
-              "signed reply, with the keys or metadata needed to check it.  "
-              "They show who logged in for each signature.", "- "),
+        _wrap("`evidence/`: the signing service's own copies of the "
+              "institution login's replies, with the login system's keys "
+              "as the service fetched them.  The checks do not use them: "
+              "the replies that count are in the repository (`ev/`), and "
+              "the keys they are checked with are the ones the confirmer "
+              "recorded (`loginkey/`).", "- "),
         _wrap("`software/verifier/`: the program that checks the "
               "signatures, which runs with plain `python3` (`VERIFY.md`).",
               "- ")]
+    if made_with:
+        lines.append(_wrap(
+            "`software/packages/`: the package files the verifier needs to "
+            "check logins made with SAML: the pysaml2 library and what it "
+            f"depends on, for Python {made_with['python']} on Linux "
+            "(`VERIFY.md`).", "- "))
     if image_ref:
         lines.append(_wrap(
             f"`software/{image_ref[0]}`: the container image qms-signer "
@@ -395,7 +462,44 @@ def readme(cfg, parts, image_ref, now, chain_problems):
     return "\n".join(lines)
 
 
-def verify_md(parts, image_ref):
+def _saml_section(repo, made_with):
+    py = made_with["python"]
+    return [
+        "## Before you start: logins made with SAML", "",
+        _wrap("Some signatures in this archive were made after a login "
+              "with SAML, one of the two kinds of institution login.  To "
+              "check the login system's reply for those, the verifier "
+              "needs two things besides Python: the pysaml2 library and "
+              "the `xmlsec1` program.  Without them it reports each such "
+              "signature as not valid, with the reason."), "",
+        _wrap("**xmlsec1** is a standard program; install it with your "
+              "system's package manager (the package is `xmlsec1` on "
+              "Debian, Ubuntu, Fedora and Homebrew)."), "",
+        _wrap("**pysaml2** and the 16 packages it depends on are in "
+              "`software/packages/`, as the exact files the signing "
+              f"service ran, for Python {py} on Linux (x86-64 and ARM).  "
+              "Nothing needs to be downloaded.  Unpack the ones for your "
+              "computer into a folder outside the archive:"), "",
+        *_sh("mkdir /tmp/qms-packages",
+             "for w in software/packages/*-any.whl \\",
+             "         software/packages/*_$(uname -m).whl; do",
+             "    [ -e \"$w\" ] || continue",
+             f"    python{py} -m zipfile -e \"$w\" /tmp/qms-packages",
+             "done",
+             "export QMS_PACKAGES=/tmp/qms-packages"), "",
+        _wrap(f"Then use `python{py}` wherever the commands below say "
+              "`python3`.  If `/tmp` does not allow programs to run from "
+              "it, use another folder.  `software/packages/"
+              "requirements.txt` lists each file's SHA-256, for installing "
+              "with `pip` instead."), "",
+        _wrap(f"The files suit Python {py} only.  The archive was made on "
+              f"{made_with['system']}, with xmlsec1 {made_with['xmlsec1']}"
+              ".  If, years from now, no current system runs these files, "
+              "install that release of that system in a virtual machine "
+              "and run the commands there."), ""]
+
+
+def verify_md(parts, image_ref, made_with=None):
     p = parts[0]
     repo = f"repos/{p.name}"
     example = p.example or "sig/<DOCUMENT>/<BLOB>/<ROLE>/<PERSON>"
@@ -404,7 +508,8 @@ def verify_md(parts, image_ref):
         "**With the archived verifier,** a program included here, which "
         "checks every signature and writes a report.  It needs Python 3.12 "
         "or later, `git`, `ssh-keygen` and `openssl`, and nothing else "
-        "installed."]
+        "installed" + (", except for logins made with SAML (see *Before "
+                       "you start*)." if made_with else ".")]
     if image_ref:
         ways.append("**With the archived container image,** the same "
                     "verifier as qms-signer ran it, for Docker or Podman.")
@@ -451,6 +556,17 @@ def verify_md(parts, image_ref):
         _wrap("**The person was allowed to sign it.**  The record names "
               "the version of the signer registry in force, which lists "
               "each person's roles and the dates they may sign.", "4. "),
+        _wrap("**The person logged in to sign it.**  For a signature made "
+              "with the institution login, the repository holds the login "
+              "system's own signed reply (a tag starting `ev/`).  The "
+              "reply names the person and the time, and was made for a "
+              "request that lists this document, content and role.  It is "
+              "checked with a key of the login system that a second party, "
+              "the **confirmer**, fetched from the login system itself and "
+              "recorded (a tag starting `loginkey/`).  The confirmer is "
+              "run by the administrator of the git server, not by whoever "
+              "runs the signing service, so the signing service alone "
+              "cannot make a signature in someone's name.", "5. "),
         "",
         _wrap("The verifier also checks each document as a whole: that "
               "every required role signed, that the policy's separation of "
@@ -468,7 +584,9 @@ def verify_md(parts, image_ref):
               "and the two should be identical.  A later change to those "
               "files counts only if it was itself signed under the version "
               "before.", "- "),
-        _wrap("`allowed_signers`: the signing service's public key.", "- "),
+        _wrap("`allowed_signers`: the public keys of the signing service "
+              "(`qms-signing-service`) and of the confirmer "
+              "(`qms-login-confirmer`).", "- "),
         _wrap("`tsa-roots.pem`: the TSA's certificates.", "- "),
         "",
         f"## {count.capitalize()} ways to check", "",
@@ -478,14 +596,18 @@ def verify_md(parts, image_ref):
     lines += [
         "",
         _wrap("Open a terminal in this folder, the one that holds this "
-              "file, and run the commands from there."), "",
+              "file, and run the commands from there."), ""]
+    if made_with:
+        lines += _saml_section(repo, made_with)
+    lines += [
         "## With the archived verifier", "",
         _wrap("First make a working copy of the repository from the "
               "bundle, outside this folder so the archive stays unchanged, "
               "then run the verifier on it:"), "",
         *_sh(f"git clone --quiet --mirror {repo}/repo.bundle \\",
              "    /tmp/qms-repo.git",
-             "PYTHONPATH=software/verifier \\",
+             "PYTHONPATH=software/verifier:$QMS_PACKAGES \\"
+             if made_with else "PYTHONPATH=software/verifier \\",
              "    python3 -m qms_signer.cli.verify_main \\",
              f"    --repo /tmp/qms-repo.git --pins {repo}/pins.toml \\",
              "    report main --history"), "",
@@ -607,8 +729,32 @@ def verify_md(parts, image_ref):
         _wrap("Find the signer (the record's `Signer-Id`) and check that "
               "they held the record's `Role` for this kind of document on "
               "the date signed.", "   "), "",
+    ]
+    if p.login_example:
+        lines += [
+            _wrap("Look at the login.  For a signature made with the "
+                  "institution login, the record's `Auth-Evidence` line "
+                  "gives the SHA-256 of the login system's reply, which "
+                  "is kept under the tag `ev/` and that SHA-256, with the "
+                  "request to sign it was made for (the intent).  This "
+                  f"example uses `{p.login_example}`.", "7. "), "",
+            *_sh(f"TAG={p.login_example}",
+                 "EV=$(git cat-file tag \"$TAG\" |",
+                 "    sed -n 's/^Auth-Evidence: sha256://p')",
+                 "git cat-file blob \"ev/$EV\"",
+                 "git for-each-ref 'refs/tags/loginkey/'",
+                 indent="   "), "",
+            _wrap("The first output shows the reply and the intent, which "
+                  "lists the document, content and role.  The second lists "
+                  "the keys of the login system that the confirmer "
+                  "recorded; `git cat-file -p` on one of those tags shows "
+                  "the record and its timestamp.  Checking the reply's own "
+                  "signature by hand is long; the verifier does it.",
+                  "   "), ""]
+    lines += [
         _wrap("These steps do not check each document as a whole (that "
               "every required role signed, the separation of duties, the "
               "Approvals table), nor that the registry version itself was "
-              "approved.  The verifier checks those."), ""]
+              "approved, nor the login system's signature on its reply.  "
+              "The verifier checks those."), ""]
     return "\n".join(lines)

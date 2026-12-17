@@ -375,3 +375,108 @@ def test_without_a_confirm_section_nothing_is_asked(site):
     oidc_site.sign_with(site)
     assert not site.fake.dispatches and not requests_of(site)
     assert keyconfirm.sweep(site.svc, site.svc.connect()) == 0
+
+
+def test_a_key_confirmed_after_giving_up_still_counts(asking, tmp_path,
+                                                      ssh_key, local_tsa):
+    """The runner was down; the forge's administrator starts it and the
+    service is told to ask again."""
+    from qms_signer.service import keyconfirm
+    h = asking
+    conn = h.svc.connect()
+    oidc_site.sign_with(h)
+    start = requests_of(h)[0]["created"]
+    for after in (121, 601):
+        keyconfirm.sweep(h.svc, conn, now=start + after)
+    last = requests_of(h)[0]["last_asked"]
+    keyconfirm.sweep(h.svc, conn, now=last + 601)
+    assert requests_of(h)[0]["state"] == "unconfirmed"
+    state = h.check(1)
+    assert (state.signed, state.waiting, state.state) == (0, 1, "pending")
+    # `qms-signer confirm-keys`: the request is open again and asked anew.
+    assert keyconfirm.ask_again(h.svc, conn) == 1
+    assert keyconfirm.pending(conn) == 1
+    assert keyconfirm.sweep(h.svc, conn) == 1
+    assert len(h.fake.dispatches) == 4
+    run(h, tmp_path, ssh_key, local_tsa)
+    assert keyconfirm.sweep(h.svc, conn) == 0
+    assert requests_of(h)[0]["state"] == "confirmed"
+    assert events(h) == ["login_key.asked", "login_key.unconfirmed",
+                         "login_key.asked_again", "login_key.asked",
+                         "login_key.confirmed"]
+    assert h.check(1).signed == 1
+    assert keyconfirm.ask_again(h.svc, conn) == 0
+
+
+def test_a_confirmation_that_arrives_unasked_is_recorded(asking, tmp_path,
+                                                         ssh_key, local_tsa):
+    """A request given up on is still watched: another signing, or the
+    administrator by hand, may get the key confirmed."""
+    from qms_signer.service import keyconfirm
+    h = asking
+    conn = h.svc.connect()
+    oidc_site.sign_with(h)
+    conn.execute("UPDATE key_requests SET state = 'unconfirmed'")
+    run(h, tmp_path, ssh_key, local_tsa)
+    assert keyconfirm.sweep(h.svc, conn) == 0
+    assert requests_of(h)[0]["state"] == "confirmed"
+
+
+def test_a_waiting_row_is_not_offered_again(asking, tmp_path, ssh_key,
+                                            local_tsa):
+    """Bob and Dave are both Approvers.  While Bob's signature waits for
+    the confirmation, the row is his: neither is offered it."""
+    h = asking
+    client, _, _ = oidc_site.sign_with(h)
+    receipt = oidc_site._text(client.get(
+        f"/intent/{requests_of(h) and h.svc.connect().execute(
+            'SELECT id FROM intents').fetchone()[0]}/receipt"))
+    assert "Your signature counts once the key is confirmed" in receipt
+    page = client.get("/r/demo-institute/obs-qms/pulls/1").get_data(
+        as_text=True)
+    assert 'value="SOP-002|Approver"' not in page
+    dave = oidc_site.login(h, "dave").get(
+        "/r/demo-institute/obs-qms/pulls/1").get_data(as_text=True)
+    assert 'value="SOP-002|Approver"' not in dave
+    assert "Signed by Bob Jones; the signature counts once" in " ".join(
+        dave.split())
+    from datetime import datetime, timezone
+    from qms_signer.service import ceremony
+    state = h.check(1)
+    people = state.config.registry.people
+    for person, why in (("p-dave", "every Approver row is signed already"),
+                        ("p-bob", "You already signed as Approver")):
+        with pytest.raises(ceremony.CannotSign, match=why):
+            ceremony.plan(state, people[person],
+                          [(state.documents[0].path, "Approver")],
+                          datetime.now(timezone.utc))
+    run(h, tmp_path, ssh_key, local_tsa)
+    h.check(1)
+    page = client.get("/r/demo-institute/obs-qms/pulls/1").get_data(
+        as_text=True)
+    assert "Signed by Bob Jones (you), " in " ".join(page.split())
+
+
+def test_check_config_checks_the_login_systems_and_the_confirmer(asking,
+                                                                 capsys):
+    from qms_signer.cli import signer_main
+    h = asking
+    full = "demo-institute/obs-qms"
+    assert signer_main._check_login_systems(h.svc, full)
+    assert signer_main._check_confirm(h.cfg)
+    out = capsys.readouterr().out
+    assert f"confirmer's key in {full}: SHA256:" in out
+    assert f"confirmer: the workflow confirm.yml of {CONFIRM_REPO}" in out
+    # The policy names the login system by another client ID.
+    h.cfg.auth.oidc.client_id = "another-name"
+    assert not signer_main._check_login_systems(h.svc, full)
+    assert "does not name the OIDC login system" in capsys.readouterr().out
+    h.cfg.auth.oidc.client_id = oidc_site.CLIENT_ID
+    # The service would accept logins the verifier would refuse.
+    h.cfg.auth.auth_skew_s = 500
+    assert not signer_main._check_login_systems(h.svc, full)
+    assert "auth_skew_s (500 s) is larger" in capsys.readouterr().out
+    h.cfg.auth.auth_skew_s = 60
+    h.cfg.confirm = None
+    assert not signer_main._check_confirm(h.cfg)
+    assert "no [confirm] section" in capsys.readouterr().out

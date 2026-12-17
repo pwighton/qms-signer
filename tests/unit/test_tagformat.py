@@ -37,7 +37,7 @@ def record(**changes):
 def test_round_trip():
     rec = record()
     text = format_message(rec)
-    assert text.startswith("Signature-Version: 1\nDocument: SOP-002\n")
+    assert text.startswith("Signature-Version: 2\nDocument: SOP-002\n")
     assert "Asset: media/fig.png " + "c" * 40 + " sha256:" + "d" * 64 in text
     assert parse_message(text) == rec
 
@@ -92,7 +92,7 @@ def lines():
                  for x in ls], "YYYY-MM-DD"),
     (lambda ls: [x.replace("batch=2/3", "batch=4/3") for x in ls],
      "impossible"),
-    (lambda ls: [x.replace("Signature-Version: 1", "Signature-Version: 2")
+    (lambda ls: [x.replace("Signature-Version: 2", "Signature-Version: 1")
                  for x in ls], "unsupported"),
 ])
 def test_rejects(mutate, error):
@@ -151,14 +151,14 @@ def test_tag_names():
 
 def test_tag_object_split():
     payload = build_tag_payload(BLOB, "blob", "sig/x", "svc <s@x>", T,
-                                "Signature-Version: 1\n")
+                                "Signature-Version: 2\n")
     sig = (b"-----BEGIN SSH SIGNATURE-----\nAAAA\n"
            b"-----END SSH SIGNATURE-----\n")
     tag = parse_tag_object(payload + sig)
     assert (tag.object, tag.type, tag.tag) == (BLOB, "blob", "sig/x")
     assert tag.payload == payload
     assert tag.signature == sig
-    assert tag.message == b"Signature-Version: 1\n"
+    assert tag.message == b"Signature-Version: 2\n"
 
 
 def test_tag_object_rejects_extra_headers_and_bad_armor():

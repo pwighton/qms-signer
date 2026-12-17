@@ -131,19 +131,25 @@ class Mirror:
 
     def sync_tags(self):
         """Fetches new signature tags; reports ones missing or changed in
-        Forgejo.  Existing tags in the mirror are never replaced."""
+        Forgejo.  Existing tags in the mirror are never replaced.  The
+        confirmer's new `loginkey/` tags are fetched with them, since
+        signatures are checked against them; `sync_login_keys` reports on
+        those."""
         self.ensure()
-        remote = self.remote_tags()
-        local = self.local_tags()
+        prefixes = SIGNATURE_PREFIXES + (LOGIN_KEY_PREFIX,)
+        remote = self.remote_tags(prefixes)
+        local = self.local_tags(prefixes)
         report = TagReport()
         new = [name for name in remote if name not in local]
         for i in range(0, len(new), 100):
             batch = new[i:i + 100]
             self._fetch(*(f"{name}:{name}" for name in batch))
-            report.fetched += batch
-        report.missing = sorted(n for n in local if n not in remote)
-        report.changed = sorted(n for n in local
-                                if n in remote and remote[n] != local[n])
+            report.fetched += [n for n in batch
+                               if not n.startswith(LOGIN_KEY_PREFIX)]
+        ours = [n for n in local if not n.startswith(LOGIN_KEY_PREFIX)]
+        report.missing = sorted(n for n in ours if n not in remote)
+        report.changed = sorted(n for n in ours if remote.get(n, local[n])
+                                != local[n])
         return report
 
     def sync_login_keys(self):

@@ -164,7 +164,7 @@ def test_key_rotation(demo, ssh_key, rogue_key, local_tsa):
         f'"20260101000000Z" {rogue_key.public}\n').encode()
     demo.commit_config({".qms/allowed_signers": allowed}, "Add a new key")
     assert demo.chain().events[0].accepted
-    new_signer = TestSigner(rogue_key.path, local_tsa.url)
+    new_signer = TestSigner(rogue_key.path, local_tsa.url, ssh_key.confirmer)
     demo.sign(SOP_002, "p-alice", "Author", signer=new_signer)
     demo.sign(SOP_002, "p-bob", "Approver")  # the old key, still allowed
     demo.sign(SOP_002, "p-carol", "QA Representative", signer=new_signer)

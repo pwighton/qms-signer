@@ -394,11 +394,11 @@ class Confirmation:
         return self.record is not None and not self.problems
 
 
-def read(repo, ref, allowed_signers, tsa_roots, policy_trusted=None):
+def read(repo, ref, allowed_signers, tsa_roots):
     """Reads and checks a confirmation: the record, that the tag is named
     for the key in it, the TSA token, and the confirmer's signature at the
-    TSA's time.  `policy_trusted`, if given, says whether a policy blob has
-    been in force (the record must name one that has)."""
+    TSA's time.  The policy and the address the record names are not
+    judged: they say what the confirmer went by."""
     name = ref.removeprefix("refs/tags/")
     problems = []
     try:
@@ -427,16 +427,13 @@ def read(repo, ref, allowed_signers, tsa_roots, policy_trusted=None):
             problems.append("the confirmer's signature does not verify")
         elif v.key_fingerprint != record.confirmer_key:
             problems.append("signed by another key than the record names")
-    if policy_trusted is not None and not policy_trusted(record.policy_blob):
-        problems.append("names a policy that has not been in force")
     return Confirmation(name, record, gen_time, tuple(problems))
 
 
-def confirmed(repo, method, sha256, allowed_signers, tsa_roots,
-              policy_trusted=None):
+def confirmed(repo, method, sha256, allowed_signers, tsa_roots):
     """The valid confirmation of a key in a repository, or None."""
     ref = repo.ref(f"refs/tags/{tag_name(method, sha256)}")
     if ref is None:
         return None
-    c = read(repo, ref.name, allowed_signers, tsa_roots, policy_trusted)
+    c = read(repo, ref.name, allowed_signers, tsa_roots)
     return c if c.valid else None

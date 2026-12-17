@@ -27,7 +27,8 @@ python3.12 -m venv --without-pip .venv
 
 `--uploaded-prior-to` keeps indirect dependencies, like the direct ones in
 `pyproject.toml`, to releases at least two weeks old.  The verifier alone
-needs only `-e '.[dev]'`.  SAML (the `saml` extra, pysaml2) also needs the
+needs only `-e '.[dev]'`, or `-e '.[saml,dev]'` to check signatures made
+after a SAML login.  SAML (the `saml` extra, pysaml2) also needs the
 `xmlsec1` program; without it, the SAML tests are skipped.  The
 development sandbox has none on `PATH` and uses conda-forge's build in
 `~/.local/opt/xmlsec1-env/` (`docs/phase0.md`); `QMS_XMLSEC1` names
@@ -77,6 +78,8 @@ qms-signer audit-report --doc|--pr|... -o DIR  the audit pack
 qms-signer export DIR [--repo R] [--image F]   an archive (all, or --repo)
 qms-signer backup [FOLDER]                     back up the service's state
 qms-signer unlock USERNAME                     end a signing lockout
+qms-signer confirm-keys                        ask the confirmer again
+qms-signer verifier-packages DIR               SAML packages for archives
 ```
 
 All of them read `--config FILE`, `QMS_SIGNER_CONFIG`, or
@@ -94,12 +97,30 @@ request's signing page.  A person ticks the rows to sign and logs in
 again, by one of the methods switched on in `[auth] enabled` and allowed
 by the policy:
 - `oidc`: a forced login at the institution's OpenID Connect provider
-  (`[auth.oidc]`), whose signed ID token, bound to the signing by its nonce,
-  is kept in the evidence store with the provider's keys;
+  (`[auth.oidc]`), whose signed ID token is bound to the signing by its
+  nonce;
 - `saml`: a forced login (`ForceAuthn`) at the institution's SAML identity
-  provider (`[auth.saml]`), whose signed Response, bound to the signing by
-  the request it answers, is kept with the provider's metadata;
+  provider (`[auth.saml]`), whose signed Response is bound to the signing
+  by the request it answers;
 - `forgejo`: the Forgejo username, password and authenticator code.
+
+With `oidc` and `saml`, the provider's signed reply goes into the
+repository with the signatures (a tag `ev/<SHA-256>`), and the signature
+counts only once the key that signed the reply has a confirmation (a tag
+`loginkey/...`).  Confirmations are made by a second program, the
+confirmer:
+
+```
+qms-confirm --repo-url URL --pins FILE --key KEY --tsa URL --reply HASH
+```
+
+It is run by the forge's administrator, in a Forgejo Actions workflow
+(`deploy/confirm/confirm.yml`) that the service's bot can start but not
+read or change, with a key the service's administrator never holds.  It
+fetches the keys the login system publishes and records the one that
+verifies the reply.  Whoever runs the service therefore cannot sign as
+someone else alone: a reply signed with a key of their own is never
+confirmed.  `qms-verify` checks all of this from the repository.
 
 The service then creates the signed, timestamped tags, pushes them
 atomically, checks them with the verifier, and emails a receipt (copied to
@@ -116,7 +137,8 @@ a read-only token of an account that administers the repositories); and
 backing up the database, evidence and mirrors (`[backup]`, daily).  For
 audits: `audit-report` writes the audit pack (signatures with their login
 evidence checked again, the whole log's chain, the log extract), and
-`export` an archive that can be checked without qms-signer.
+`export` an archive that can be checked without qms-signer (for SAML
+logins it carries pysaml2's package files, from `verifier-packages`).
 
 ## Tests
 

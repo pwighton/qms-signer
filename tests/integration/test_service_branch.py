@@ -124,4 +124,4 @@ def test_a_replaced_tag_is_reported_and_the_mirror_keeps_its_copy(harness):
 def test_new_tags_are_fetched_into_the_mirror(harness):
     h = harness
     _signed_main(h)
-    assert len(h.mirror.local_tags()) == 6  # three sig/ and three ts/
+    assert len(h.mirror.local_tags()) == 9  # three each of sig/, ts/, ev/

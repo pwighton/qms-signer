@@ -16,7 +16,10 @@ The status is *failure* when something is wrong (a document that cannot be
 read or signed, an invalid signature, a deleted or renamed controlled
 document), *pending* while signatures are missing or the tables are not yet
 filled in, and *success* when every row is signed and every table shows
-exactly what the signatures give.  A pull request that changes no
+exactly what the signatures give.  A signature made with the institution
+login counts only once the login system's key is confirmed
+(core/logincheck.py); until then it is *waiting*, and the status is
+*pending*.  A pull request that changes no
 controlled document is *success* at once, and gets no comment.
 """
 
@@ -51,6 +54,9 @@ class DocState:
     result: object = None  # verify.DocumentResult
     problems: list[str] = field(default_factory=list)
     findings: list = field(default_factory=list)  # textcheck.Finding
+    # Signatures (verify.SignatureResult) that will count once the login
+    # system's key is confirmed.
+    waiting: list = field(default_factory=list)
 
     @property
     def label(self):
@@ -104,6 +110,10 @@ class PullState:
         return sum(d.signed for d in self.documents)
 
     @property
+    def waiting(self):
+        return sum(len(d.waiting) for d in self.documents)
+
+    @property
     def has_problems(self):
         return bool(self.problems or any(d.problems
                                          for d in self.documents))
@@ -127,6 +137,10 @@ class PullState:
         if self.signed == self.total:
             return (f"All {self.total} signatures; waiting for the "
                     "Approvals tables to be filled in")
+        if self.waiting:
+            return (f"{self.signed} of {self.total} signatures; "
+                    f"{self.waiting} more waiting for the login system's "
+                    "key to be confirmed")
         return f"{self.signed} of {self.total} signatures"
 
     def person_name(self, person_id):
@@ -229,7 +243,9 @@ def evaluate_pull(mirror, number, head):
                                              check_table=True)
         ds.problems += ds.result.errors
         for sig in ds.result.signatures:
-            if not sig.valid:
+            if sig.waiting:
+                ds.waiting.append(sig)
+            elif not sig.valid:
                 ds.problems.append(f"signature {sig.tag} does not verify: "
                                    f"{'; '.join(sig.errors) or 'incomplete'}")
     return state
@@ -246,9 +262,12 @@ def summary(state):
             c = r.filled_by
             rows.append([r.role, c.person_id if c else None,
                          c.gen_time.isoformat() if c else None])
-        docs.append({"path": d.path, "id": d.label,
-                     "blob": d.result.blob if d.result else None,
-                     "rows": rows, "problems": d.problems})
+        doc = {"path": d.path, "id": d.label,
+               "blob": d.result.blob if d.result else None,
+               "rows": rows, "problems": d.problems}
+        if d.waiting:
+            doc["waiting"] = sorted([s.role, s.person_id] for s in d.waiting)
+        docs.append(doc)
     return {"state": state.state, "description": state.description,
             "problems": state.problems, "docs": docs}
 
@@ -300,6 +319,14 @@ def what_changed(previous, current, name, limit=10):
         for role, pid in sorted(signed_now - signed_before):
             lines.append(f"{md(name(pid))} signed {md(d['id'])} as "
                          f"{md(role)}.")
+        waited = {tuple(w) for w in old.get("waiting", [])}
+        if old.get("blob") != d.get("blob"):
+            waited = set()
+        for role, pid in sorted({tuple(w) for w in d.get("waiting", [])}
+                                - waited):
+            lines.append(f"{md(name(pid))} signed {md(d['id'])} as "
+                         f"{md(role)}; the signature is waiting for the "
+                         "login system's key to be confirmed.")
         for role, pid in sorted(signed_before - signed_now):
             lines.append(f"{md(name(pid))}'s signature on {md(d['id'])} as "
                          f"{md(role)} no longer counts.")
@@ -355,15 +382,20 @@ def comment_body(state, page_url, previous=None):
         cells = []
         for role in roles:
             parts = []
+            waiting = [s for s in d.waiting if s.role == role]
             for i, row in enumerate(d.rows):
                 if row.role != role:
                     continue
                 c = row.filled_by
+                w = waiting.pop(0) if not c and waiting else None
                 if c:
                     parts.append(f"{md(state.person_name(c.person_id))}, "
                                  f"{c.gen_time:%Y-%m-%d %H:%M} UTC")
                 elif d.problems:
                     parts.append("blocked")
+                elif w:
+                    parts.append(f"{md(state.person_name(w.person_id))}, "
+                                 "waiting")
                 else:
                     parts.append(f"[Sign]({page_url}#{row_anchor(d, i)})")
             cells.append("<br>".join(parts) or "n/a")
@@ -387,6 +419,11 @@ def comment_body(state, page_url, previous=None):
                          "earlier signatures.  They are not part of what is "
                          "signed, and qms-signer replaces them once every "
                          "row is signed.")
+    if state.waiting:
+        notes.append("A signature marked *waiting* was made with the "
+                     "institution login and counts once the login system's "
+                     "signing key is confirmed, usually within a few "
+                     "minutes.  QA is told if it cannot be.")
     if notes:
         lines.append("**Notes:**")
         lines += [f"- {n}" for n in notes]

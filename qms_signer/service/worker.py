@@ -10,6 +10,7 @@ of this in turn, so two checks never post the same update twice.
 """
 
 import logging
+import os
 import signal
 import time
 
@@ -23,6 +24,7 @@ from .reconcile import (PullState, check_branch, check_tags, evaluate_pull,
                         report_pull)
 
 log = logging.getLogger(__name__)
+KEY_CHECK_S = 15  # between looks for a confirmation that is awaited
 
 
 class Service:
@@ -31,6 +33,10 @@ class Service:
     def __init__(self, cfg, remote_url=None):
         self.cfg = cfg
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        # The verifier checks SAML replies with xmlsec1 (core/samlreply.py)
+        # and knows nothing of this configuration; tell it where it is.
+        if cfg.auth.saml and cfg.auth.saml.xmlsec_binary:
+            os.environ.setdefault("QMS_XMLSEC1", cfg.auth.saml.xmlsec_binary)
         self.forgejo = Forgejo(cfg.forgejo_internal, cfg.bot_token)
         remote_url = remote_url or (
             lambda rc: f"{cfg.forgejo_internal}/{rc.full_name}.git")
@@ -232,7 +238,7 @@ class Worker:
     def run(self):
         signal.signal(signal.SIGTERM, self.stop)
         signal.signal(signal.SIGINT, self.stop)
-        next_sweep = next_branch = 0.0
+        next_sweep = next_branch = next_keys = 0.0
         log.info("worker started: sweep every %s s, branch check every %s s",
                  self.cfg.pr_sweep_s, self.cfg.main_check_s)
         if not self.svc.mirrors:
@@ -246,6 +252,15 @@ class Worker:
                 db.delete_expired_sessions(self.conn)
                 self.housekeeping()
                 next_branch = now + self.cfg.main_check_s
+            # While a login-system key is waiting for the confirmer, look
+            # for its confirmation often, and check the pull requests as
+            # soon as it is there.
+            waiting = keyconfirm.pending(self.conn)
+            if waiting and now >= next_keys and now < next_sweep:
+                left = self.key_requests()
+                next_keys = now + KEY_CHECK_S
+                if left is not None and left < waiting:
+                    next_sweep = 0.0
             if now >= next_sweep:
                 self.key_requests()
                 for full in self.svc.mirrors:

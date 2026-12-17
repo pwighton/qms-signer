@@ -169,6 +169,7 @@ class Applied:
     signed: list  # Signed
     unverified: list  # (Signed, errors): should never happen; alerted
     reply_sha256: str | None = None  # the login evidence pushed, if any
+    waiting: bool = False  # the login system's key is not confirmed yet
 
 
 def apply(svc, conn, intent, now=None):
@@ -298,12 +299,15 @@ def apply(svc, conn, intent, now=None):
 
     # The service checks its own work with the verifier.
     verifier = Verifier(repo, state.trust, config)
-    signed, unverified = [], []
+    signed, unverified, waiting = [], [], False
     for name, sig_oid, ts_oid, gen_time, item, ds, assets in made:
         result = verifier.verify_signature(
             repo.ref(f"refs/tags/{name.sig}"), ds.document, assets)
-        event = "signature.created" if result.valid else (
-            "signature.unverified")
+        # A signature waiting for its login system's key to be confirmed is
+        # as it should be (keyconfirm.py asks for the confirmation).
+        made_ok = result.valid or result.waiting
+        waiting = waiting or result.waiting
+        event = "signature.created" if made_ok else "signature.unverified"
         audit.append(conn, event, tag=name.sig, document=ds.document.doc_id,
                      role=item["role"], person=person.id, intent=intent.id,
                      time=gen_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -313,9 +317,9 @@ def apply(svc, conn, intent, now=None):
                      ds.document.revision, ds.path, role.name, role.meaning,
                      name.sig, gen_time)
         signed.append(row)
-        if not result.valid:
+        if not made_ok:
             log.error("signature %s does not verify: %s", name.sig,
                       result.errors)
             unverified.append((row, result.errors))
     return Applied(person, signed, unverified,
-                   ev_tag.removeprefix("ev/") if ev_tag else None)
+                   ev_tag.removeprefix("ev/") if ev_tag else None, waiting)

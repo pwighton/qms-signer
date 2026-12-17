@@ -39,9 +39,9 @@ def released(signing_harness):
 
 
 @pytest.fixture
-def archive(released, tmp_path):
+def archive(released, tmp_path, verifier_packages):
     return export.make(released.svc, released.svc.connect(),
-                       tmp_path / "out")
+                       tmp_path / "out", packages=verifier_packages)
 
 
 def test_what_the_archive_holds(archive):
@@ -62,7 +62,12 @@ def test_what_the_archive_holds(archive):
             "MANIFEST.tsr"} <= files
     # The verifier only: not the web service, nor PyYAML's compiled part.
     assert not any("service" in f or f.endswith(".so") for f in files
-                   if f.startswith("software/"))
+                   if f.startswith("software/verifier/"))
+    # The policy names a SAML login system, so the package files for
+    # checking SAML replies are in.
+    assert {"software/packages/requirements.txt"} <= files
+    assert any(re.fullmatch(r"software/packages/pysaml2-[0-9.]+-.*\.whl", f)
+               for f in files)
     readme = (archive / "README.md").read_text()
     assert "- No container image was included." in readme
     flat = " ".join(readme.split())
@@ -119,6 +124,38 @@ def test_the_archived_verifier_runs_without_installing_anything(archive,
     assert [d["complete"] for d in now["documents"]] == [True, True]
 
 
+def test_the_package_files_unpack_as_verify_md_says(archive, tmp_path):
+    """VERIFY.md's *Before you start* commands, as written, make pysaml2
+    importable by a bare Python, and the verifier still runs with them."""
+    text = (archive / "VERIFY.md").read_text()
+    section = text.split("## Before you start", 1)[1].split("\n## ", 1)[0]
+    [script] = re.findall(r"```sh\n(.*?)```", section, re.S)
+    packages = tmp_path / "unpacked"
+    script = script.replace("/tmp/qms-packages", str(packages))
+    run = subprocess.run(["bash", "-c", "set -e\n" + script], cwd=archive,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "PYTHONPATH=software/verifier:$QMS_PACKAGES" in text
+    run = subprocess.run(
+        [PYTHON, "-S", "-c", "import saml2.client, defusedxml, yaml, "
+         "qms_signer.core.samlreply as s; s._library(); print('ok')"],
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH":
+             f"{archive / 'software/verifier'}:{packages}"},
+        cwd=tmp_path, capture_output=True, text=True)
+    assert run.stdout == "ok\n", run.stderr
+
+
+def test_an_archive_with_a_saml_login_needs_the_package_files(
+        released, tmp_path, verifier_packages):
+    with pytest.raises(export.ExportError, match="verifier-packages"):
+        export.make(released.svc, released.svc.connect(), tmp_path / "out")
+    assert not list((tmp_path / "out").iterdir())  # nothing written
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(export.ExportError, match="no requirements.txt"):
+        export.make(released.svc, released.svc.connect(), tmp_path / "out",
+                    packages=tmp_path / "empty")
+
+
 def test_verify_md_checks_a_signature_step_by_step(archive):
     text = (archive / "VERIFY.md").read_text()
     assert "There are two ways to check the signatures" in text
@@ -135,12 +172,16 @@ def test_verify_md_checks_a_signature_step_by_step(archive):
     digest, content = re.findall(r"^([0-9a-f]{64})", out, re.M)[:2]
     assert digest == content  # the blob's SHA-256 is Content-SHA256
     assert "people:" in out  # the registry version the record names
+    # Step 7: the login system's reply and the confirmer's record of its key.
+    assert '"method": "oidc"' in out and '"reply": "' in out
+    assert re.search(r"refs/tags/loginkey/oidc/[0-9a-f]{64}", out)
 
 
-def test_chosen_repositories_only(released, tmp_path):
+def test_chosen_repositories_only(released, tmp_path, verifier_packages):
     released.fake.description = ""  # then the name alone
     out = export.make(released.svc, released.svc.connect(),
-                      tmp_path / "out", repos=[FULL, FULL])
+                      tmp_path / "out", repos=[FULL, FULL],
+                      packages=verifier_packages)
     assert [p.name for p in (out / "repos").iterdir()] == [REPO_DIR]
     flat = " ".join((out / "README.md").read_text().split())
     assert f"the repository {FULL}, as of commit" in flat
@@ -152,7 +193,8 @@ def test_chosen_repositories_only(released, tmp_path):
     assert len(list((tmp_path / "out").iterdir())) == 1  # nothing written
 
 
-def test_a_container_image_can_be_included(released, tmp_path):
+def test_a_container_image_can_be_included(released, tmp_path,
+                                           verifier_packages):
     image = tmp_path / "qms-signer-image.tar"
     manifest = json.dumps([{"Config": "blobs/sha256/" + "ab" * 32,
                             "RepoTags": ["qms-signer:0.1.0"]}]).encode()
@@ -161,7 +203,8 @@ def test_a_container_image_can_be_included(released, tmp_path):
         info.size = len(manifest)
         tar.addfile(info, io.BytesIO(manifest))
     out = export.make(released.svc, released.svc.connect(),
-                      tmp_path / "out", image=image)
+                      tmp_path / "out", image=image,
+                      packages=verifier_packages)
     assert (out / "software/qms-signer-image.tar").is_file()
     readme = " ".join((out / "README.md").read_text().split())
     assert f"`qms-signer:0.1.0` (sha256:{'ab' * 32})" in readme

@@ -212,6 +212,13 @@ Each signer, for their own rows:
 If the signing page refuses the signing because the pull request has
 changed since it was loaded, read the documents again and sign again.
 
+Occasionally the signing page and the receipt say that your signature is
+*waiting*. This happens the first time anyone signs, and whenever the
+institution login has changed its own signing key: your signature counts
+once that key has been confirmed, normally within a few minutes, and you
+do not need to do anything. Do not sign again. If it is still waiting
+after half an hour, tell the QA Representative.
+
 By default, five failed logins within 15 minutes lock signing for 30
 minutes, and QA and IT security are told. A login with someone else's
 credentials is a failure and is reported at once.
@@ -295,4 +302,5 @@ retained per SOP-002 Section 5.4:
 | Signatures and their timestamps (git tags) | QMS repository |
 | Review discussion and the changes reviewed | Forgejo pull request |
 | Signing receipts | Email of the signer and of QA |
-| Audit log of logins and signings, and the login evidence | qms-signer server (WI-003) |
+| Login evidence for each signing | QMS repository (git tags) |
+| Audit log of logins and signings | qms-signer server (WI-003) |

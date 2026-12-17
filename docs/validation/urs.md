@@ -17,6 +17,7 @@ requirements at the end.]`
 | URS-05 | Each signed document shows, in its human-readable form, the printed name of each signer, the date and time of signing, and the meaning of the signature. | 11.50 | OQ, PQ-01 |
 | URS-06 | Each signature is linked to the exact content signed, so it cannot be removed, copied or moved to falsify another record. | 11.70 | OQ, PQ-02 |
 | URS-07 | Repeated failed logins lock signing for a time and are reported at once to QA and IT security; a login by the wrong person is reported at once. | 11.300(d) | OQ, PQ-02, PQ-03 |
+| URS-25 | For signatures made with the institution login, no one administrator can create a signature in another person's name alone: each signature is backed by the login system's own signed reply, kept with the signature and checked against login-system keys recorded by a party other than whoever runs the signing service. | 11.200(a)(3), 11.10(d) | OQ, IQ-13 to IQ-15, PQ-01 |
 | URS-08 | Passwords, second factors and accounts meet the institution's controls for uniqueness, renewal and loss. | 11.300(a) to (c), (e) | Procedure (login-system agreement, WI-003) |
 
 ## B. Records and the audit trail
@@ -39,7 +40,7 @@ requirements at the end.]`
 |---|---|---|---|
 | URS-18 | A controlled document is released only when every required role has signed its current content (by default Author, Approver and QA Representative), with the QA approver not its author, and nobody filling two rows of the same role. | SOP-002, QM-001 Appendix A | OQ, PQ-01 |
 | URS-19 | Content that reaches the controlled branch without complete, valid signatures, or with an Approvals table that does not match them, is reported to QA within 15 minutes. | SOP-002 | OQ, PQ-02 |
-| URS-20 | Anyone with the repository, the service's public key and the TSA's certificates can check every signature, with standard tools, without the service. | 11.10(a), 11.70 | OQ, PQ-01 |
+| URS-20 | Anyone with the repository, the public keys of the service and of the confirmer, and the TSA's certificates can check every signature, including the login behind it, with standard tools, without the service. | 11.10(a), 11.70 | OQ, PQ-01 |
 | URS-21 | Changes to the signer registry and the signing policy are themselves approved before they take effect. | 11.10(g), SOP-002 | OQ |
 
 ## D. Operation

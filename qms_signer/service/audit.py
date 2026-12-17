@@ -25,7 +25,7 @@ EVENTS = {
     "anomaly.tag_changed", "anomaly.unsigned_on_main",
     "anomaly.table_mismatch", "anchor", "forgejo.audit", "backup",
     "export", "login_key.asked", "login_key.confirmed",
-    "login_key.unconfirmed",
+    "login_key.unconfirmed", "login_key.asked_again",
 }
 
 

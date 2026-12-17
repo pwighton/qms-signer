@@ -18,7 +18,10 @@ qms-signer adds Part 11 electronic signatures to controlled documents kept
 as Markdown files in a git repository on Forgejo, without changing
 Forgejo.  At the moment of signing it makes the signer log in again, then
 records the signature as a git tag signed with the service's own key and
-timestamped by an independent timestamping authority (TSA).  Before a pull
+timestamped by an independent timestamping authority (TSA).  With the
+institution login, the login system's own signed reply is kept in the
+repository, and the signature counts only once a second party, the
+confirmer, has recorded the key that signed it.  Before a pull
 request is merged it writes each signer's name, meaning and signing time
 into the document's Approvals table, so the file on `main` is the approved
 copy, read directly in Forgejo.
@@ -40,14 +43,22 @@ copy, read directly in Forgejo.
   (`service/mirror.py`), so it always works from content it has fetched
   itself.  Git writes take a per-repository file lock.
 - **The identity provider:** the institution login, by OIDC or SAML.
+- **The confirmer** (`confirm.py`, `cli/confirm_main.py`): the
+  `qms-confirm` command, run by a Forgejo Actions workflow in a repository
+  of its own, on a runner the forge's administrator looks after.  It
+  fetches the keys the identity provider publishes and records, in the QMS
+  repository, each one that verifies a login reply (Section 3.10).  It has
+  its own key, which the signing service's administrator does not hold.
 - **The TSA:** an RFC 3161 timestamping authority.
 - **A mail relay** for receipts, alerts and reports.
 - **`qms-verify`** (`core/`, `cli/verify_main.py`): the verifier.  It needs
   only a clone of the repository, PyYAML and the `git`, `ssh-keygen` and
   `openssl` programs, so anyone can check the signatures without the
-  service.
+  service.  Checking a login made with SAML also needs pysaml2 and the
+  `xmlsec1` program (Section 14).
 - **The `.qms/` files** in the repository (Section 4): the policy, the
-  signer registry, the service's public key and the TSA's certificates.
+  signer registry, the public keys of the service and of the confirmer,
+  and the TSA's certificates.
 
 ### 1.2 Source layout
 
@@ -64,9 +75,14 @@ copy, read directly in Forgejo.
 | `core/trust.py` | The genesis pins and the chain of signed `.qms/` changes |
 | `core/requirements.py` | Required rows, eligibility, separation of duties |
 | `core/verify.py` | The verification of a ref, a tag or a pull request |
+| `core/loginevidence.py` | The login evidence object: a login reply and its intent |
+| `core/loginkeys.py` | Login-system keys; ID tokens checked with `openssl`; the confirmation record |
+| `core/logincheck.py` | The verifier's check of the login behind a signature |
+| `core/samlreply.py` | A stored SAML Response checked with pysaml2 and `xmlsec1` |
 | `core/report.py` | The signature report, Markdown and JSON |
 | `cli/verify_main.py` | `qms-verify` |
 | `cli/signer_main.py` | `qms-signer` |
+| `confirm.py`, `cli/confirm_main.py` | The confirmer; `qms-confirm` |
 | `service/config.py` | The service's configuration |
 | `service/db.py`, `sessions.py` | The SQLite database; web sessions |
 | `service/forgejo.py` | Forgejo's API |
@@ -74,11 +90,13 @@ copy, read directly in Forgejo.
 | `service/ceremony.py`, `render_html.py` | The signing page; Markdown to HTML for it only |
 | `service/intents.py`, `apply.py` | Intents; creating, timestamping and pushing signatures |
 | `service/auth/` | The forced-login methods (`oidc.py`, `saml.py`, `forgejo_pw.py`) and lockout (`base.py`) |
-| `service/evidence.py` | The evidence store |
+| `service/evidence.py` | The evidence store; building the login evidence object |
+| `service/keyconfirm.py` | Asking the confirmer, watching for confirmations, telling QA |
 | `service/reconcile.py`, `fillcommit.py` | Pull request and `main` checks, comments and status; the fill commit |
 | `service/audit.py`, `anchor.py` | The audit log and its anchors |
 | `service/notify.py` | Email and once-per-change alerts |
 | `service/forgejo_audit.py`, `backup.py`, `audit_pack.py`, `export.py` | The settings check, backups, the audit pack, the archive |
+| `service/verifier_packages.py` | The package files an archive's verifier checks SAML logins with |
 
 ## 2. The signing process
 
@@ -104,8 +122,9 @@ worker:
 5. reports the result as a bot comment, with a line per document, the
    signer and time of each signed row and a Sign link for each other row,
    and as the commit status `qms/signatures`: *pending* while signatures
-   are missing, *success* when every row is signed and every table
-   matches, *failure* when something is wrong.  A new comment is posted
+   are missing or waiting for a confirmation (Step 5), *success* when
+   every row is signed and every table matches, *failure* when something
+   is wrong.  A new comment is posted
    only when the state differs from the last one, recognized by a hidden
    marker that carries a fingerprint of the state.
 
@@ -134,7 +153,8 @@ to the change in Forgejo, and the document as it will be signed (the
 canonical form, so Name and Signature/Date appear blank).  Raw HTML is
 shown as text, a source view shows the raw file, and invisible characters
 are marked where they are.  Each row is shown as signed (by whom and
-when), as one the person can sign, or with the reason they cannot.  A
+when), as signed and waiting for a confirmation (Step 5), as one the
+person can sign, or with the reason they cannot.  A
 person can sign a row when they are in the registry on `main`, hold the
 row's role for the document's kind and are within their validity dates,
 the row is unsigned, they have not signed another row of that role on the
@@ -181,7 +201,11 @@ anything changed, nothing is signed.  Then, for each ticked row
 3. the TSA timestamps the whole tag object, and the token is stored in the
    `ts/` tag.  Signing stops if the TSA's time and the record's
    `Signed-At` differ by more than the policy's `max_tsa_skew_s`;
-4. all the new tags are pushed to Forgejo in one atomic push, straight from
+4. with OIDC or SAML, the login evidence object is written (Section 3.9):
+   the identity provider's reply and the intent, as the tag `ev/<SHA-256
+   of the reply>`, one per login whichever rows it signs.  Signing stops
+   if the policy does not name the login system (Section 4.1);
+5. all the new tags are pushed to Forgejo in one atomic push, straight from
    their object IDs, and named in the mirror only once Forgejo has
    accepted them.  If the push fails, qms-signer asks Forgejo whether the
    tags arrived before telling the signer anything, since a reply can be
@@ -190,6 +214,32 @@ anything changed, nothing is signed.  Then, for each ticked row
 Afterwards qms-signer runs the verifier on the new tags, writes the audit
 log, posts a bot comment and updates the status, shows a receipt, and
 emails one to the signer with a copy to QA.
+
+**The confirmation.**  A signature made with OIDC or SAML counts only once
+the key that signed the identity provider's reply has a confirmation
+(Section 3.10).  A provider's key is confirmed once, and every later
+signing with it counts at once.  When a signing pushes a reply signed by a
+key with no confirmation, which happens at the first signing and each time
+the provider changes its keys (`service/keyconfirm.py`):
+
+1. qms-signer starts the confirmer's workflow through Forgejo's API, with
+   the repository's name and the reply's SHA-256.  The request is only a
+   nudge: it carries nothing the confirmer believes.
+2. The confirmer fetches the repository, follows the trust chain from its
+   own copy of the genesis pins, reads the reply from the repository,
+   fetches the keys the login system named in the policy publishes now,
+   and, if one of them verifies the reply, pushes a confirmation of that
+   key (`confirm.py`).  It refuses, and records nothing, if none does.
+3. Until then the signature is *waiting*: the signing page and the bot
+   comment say so, the row is offered to no one else, and the status
+   stays *pending*.  The worker looks for the confirmation every 15
+   seconds, and checks the pull request again when it arrives.
+4. qms-signer asks again 2 and 10 minutes after the signing (`[confirm]
+   retry_after_s`), gives up 10 minutes after the last request
+   (`give_up_after_s`), and emails QA either way: that a new key was
+   confirmed, so QA knows a change of keys was handled, or that a login
+   could not be confirmed and what to do.  A request given up on is still
+   watched, and `qms-signer confirm-keys` asks again.
 
 ### Step 6: The fill commit
 
@@ -220,11 +270,12 @@ Every 15 minutes (`[timing] main_check_s`) the worker:
    set of signatures for its canonical form and an Approvals table that
    matches them exactly, and emails QA about unsigned content or a
    mismatched table;
-2. checks that every `sig/`, `ts/` and `audit/` tag in its mirror is still
-   in Forgejo.  The mirror never deletes or replaces such a tag.  A tag
-   missing from Forgejo is pushed again and reported; a tag that differs
-   in Forgejo is reported and the mirror's copy kept.  QA and IT security
-   are emailed.
+2. checks that every `sig/`, `ts/`, `ev/`, `audit/` and `loginkey/` tag in
+   its mirror is still in Forgejo.  The mirror never deletes or replaces
+   such a tag.  A tag missing from Forgejo is pushed again and reported,
+   except a `loginkey/` tag, which only the confirmer's account may push
+   and so is only reported; a tag that differs in Forgejo is reported and
+   the mirror's copy kept.  QA and IT security are emailed.
 
 Alerts are sent once per change of state (the `alerts` table).
 
@@ -249,6 +300,11 @@ row per login.
   the signature tag.  Its message is the single line `RFC3161-Token:
   <base64 DER>`.
 - Anchor tag: `audit/<YYYY-MM-DD>` (Section 3.8).
+- Login evidence tag: `ev/<SHA-256 of the reply>`, an unsigned annotated
+  tag pointing at the login evidence object (Section 3.9).
+- Confirmation tag: `loginkey/<method>/<SHA-256 of the key>`, an annotated
+  tag signed with the confirmer's key, pointing at the confirmation
+  record (Section 3.10).
 
 Tags are protectable in Forgejo and travel in one atomic push.
 
@@ -258,7 +314,7 @@ The record is the signature tag's message, written by `core/tagformat.py`
 and parsed strictly by the verifier:
 
 ```
-Signature-Version: 1
+Signature-Version: 2
 Document: SOP-002
 Title: Document and Records Controls Procedure
 Revision: 4
@@ -288,6 +344,8 @@ Service: qms-signer 0.1.0; key=SHA256:...
 ```
 
 Rules:
+- `Signature-Version` is `2`.  Version 1, which did not require the login
+  check of Section 6, is not accepted.
 - Values are single-line printable text; `-----BEGIN` is rejected, because
   git splits off a signature at the last armor line.
 - No key may be duplicated or unknown; keys appear in the order shown;
@@ -318,7 +376,9 @@ in the registry the record names:
 
 `Auth-Time` is the login time the identity provider reports (OIDC
 `auth_time`, SAML `AuthnInstant`); with the Forgejo password method, it is
-when qms-signer checked the password.
+when qms-signer checked the password.  With OIDC and SAML, `Intent` holds
+the intent's whole ID, the SHA-256 of the intent in the login evidence
+object.
 
 ### 3.3 The document header
 
@@ -380,6 +440,13 @@ providers rotate their keys; with a SAML Response, the request ID, the
 provider's metadata, and qms-signer's entity ID and assertion consumer
 address.
 
+The store is the service's working copy.  The verifier, the audit pack
+and the archive do not rely on it: the reply that counts is the one in
+the repository (Section 3.9), and the keys that count are the ones the
+confirmer recorded (Section 3.10).  The service uses the stored keys only
+to work out which key signed a reply, so that it knows whether to ask the
+confirmer.
+
 ### 3.8 Audit-log anchors
 
 An anchor is a small record stored as a blob in each repository:
@@ -397,6 +464,79 @@ The tag `audit/<YYYY-MM-DD>` points at it.  Its message is the line
 the tag is signed with the service's key.  It is pushed to every
 repository qms-signer looks after and emailed to QA
 (`service/anchor.py`).
+
+### 3.9 The login evidence object
+
+For each OIDC or SAML login that signs, one JSON object is stored as a
+blob in the repository, under the tag `ev/<SHA-256 of the reply>`
+(`core/loginevidence.py`):
+
+```json
+{
+  "intent": "<the intent, as the exact text whose SHA-256 is its ID>",
+  "method": "oidc",
+  "reply": "<the raw ID token, or the raw SAML Response>",
+  "request": {"acs_url": "...", "id": "...", "sp_entity_id": "..."},
+  "version": 1
+}
+```
+
+- `reply` is the identity provider's reply exactly as received, whatever
+  it holds; nothing is removed from it.  Its SHA-256 names the tag and is
+  the `Auth-Evidence` of each signature made at that login.
+- `intent` is the intent of Step 3 as exact text.  Its SHA-256 is the ID
+  in each signature's `Intent` line and, with OIDC, the reply's `nonce`;
+  with SAML the ID is the start of the request's ID, which the Response
+  names.  It lists each document, canonical-form blob and role ticked.
+- `request` is present for SAML only: the request's ID and qms-signer's
+  entity ID and assertion consumer address, which a Response is checked
+  against.  Each is also stated inside the signed assertion.
+- The wrapper is parsed strictly (no unknown, missing or repeated keys).
+  The object has no signature of its own: the hashes in the signed and
+  timestamped signature tags fix the reply and the intent, and the
+  identity provider's signature covers the reply.
+
+The object is in the repository, not only on the server, so that anyone
+with a clone can check a login, and so that whoever runs the server
+cannot alter or withhold it.  It holds the personal data the identity
+provider puts in its replies (`docs/login-system-requirements.md`).
+
+### 3.10 The confirmation of a login-system key
+
+A confirmation is the confirmer's record that the identity provider
+published a key and that the key verifies a login reply
+(`core/loginkeys.py`).  The record is a blob:
+
+```
+QMS-Login-Key: 1
+Method: oidc
+Issuer: https://login.example.edu/realms/inst
+Key-Id: <the key's ID at the provider, or none>
+Key-SHA256: <hex64 of the key>
+Source: <the address the key was fetched from>
+Seen-At: <time>
+Reply: sha256:<hex64 of the reply it verified>
+Policy: .qms/policy.yaml <blob40 of the policy in force>
+Confirmer: qms-confirm <version>; key=SHA256:...
+
+-----BEGIN PUBLIC KEY-----
+...
+-----END PUBLIC KEY-----
+```
+
+- With OIDC the key is a public key (SubjectPublicKeyInfo); with SAML it
+  is the provider's signing certificate (`-----BEGIN CERTIFICATE-----`).
+  `Key-SHA256` is the SHA-256 of its DER encoding.
+- The tag `loginkey/<method>/<Key-SHA256>` points at the record.  Its
+  message is the line `RFC3161-Token: <base64 DER>` with the TSA's token
+  over the record, and the tag is signed with the confirmer's key, under
+  the principal `qms-login-confirmer` and the namespace `qms-login-key`
+  (Section 4.3).
+- There is one confirmation per key, made the first time the key is seen.
+  Confirmations are never removed: a key the provider has since retired
+  still verifies the replies it signed.
+- The confirmer trusts the provider's address by its TLS certificate, and
+  takes the address from the policy in force, never from the request.
 
 ## 4. The `.qms/` files
 
@@ -426,6 +566,12 @@ separation_of_duties: [[Author, QA Representative]]
 one_row_per_person: false
 methods_allowed: [oidc, saml, forgejo]
 max_tsa_skew_s: 120
+login_systems:
+  - {method: oidc, issuer: "https://login.example.edu/realms/inst",
+     client_id: qms-signer}
+  - {method: saml, entity_id: "https://login.example.edu/idp",
+     metadata_url: "https://login.example.edu/idp/metadata",
+     sp_entity_id: "https://qms-signer.example.edu/saml"}
 ```
 
 - `kinds`: which files are controlled documents, of what kind, and the
@@ -442,7 +588,17 @@ max_tsa_skew_s: 120
   roles.
 - `methods_allowed`: the login methods the policy permits.
 - `max_tsa_skew_s`: the largest difference allowed between the TSA's time
-  and `Signed-At`.
+  and `Signed-At`, and the allowance for clock differences in the check
+  of the login time (Section 6).
+- `login_systems`: the identity providers whose logins count, and the
+  name each knows qms-signer by.  For OIDC, the issuer and qms-signer's
+  client ID; the keys are found from the issuer's discovery document.
+  For SAML, the provider's entity ID, the address of its metadata, and
+  qms-signer's entity ID.  Being in the policy, the list is changed only
+  by a signed pull request, so whoever runs the service cannot point it,
+  or the confirmer, at a login system of their own.  A method is offered
+  for signing only if the service's configuration and this list name the
+  same login system.
 
 ### 4.2 `signers.yaml`, the signer registry
 
@@ -483,9 +639,16 @@ revoked:
 
 ### 4.3 `allowed_signers` and `tsa-roots.pem`
 
-`allowed_signers` holds the service's public key in OpenSSH's format,
-with the principal `qms-signing-service`, `namespaces="git"`, and
-`valid-after` (and `valid-before` when a key is retired).
+`allowed_signers` holds two kinds of public key in OpenSSH's format, each
+with `valid-after` (and `valid-before` when a key is retired):
+- the service's key, with the principal `qms-signing-service` and
+  `namespaces="git"`;
+- the confirmer's key, with the principal `qms-login-confirmer` and
+  `namespaces="qms-login-key"`.
+
+`ssh-keygen` accepts a signature only in a namespace its key's line
+allows, so neither key can do the other's work: a confirmation signed
+with the service's key does not verify.
 `tsa-roots.pem` holds the trusted TSAs' root certificates; old roots are
 kept.
 
@@ -538,6 +701,27 @@ kept.
   names; the registry and policy blobs are in the trusted chain; the
   person was valid at TSA time, not revoked, and held the row's role for
   the document's kind in the registry the record names.
+- **Login** (`core/logincheck.py`; OIDC and SAML only): the login
+  evidence object named by `Auth-Evidence` is in the repository and holds
+  a reply with that SHA-256; its intent has the ID in the `Intent` line,
+  names the signer and lists this document, canonical-form blob and role;
+  the reply verifies with a key that has a valid confirmation (Section
+  3.10), for a login system that the policy the record names lists, and
+  was made out to qms-signer and for this intent; it names the person in
+  `Auth-Subject` and the time in `Auth-Time`; and that time is not before
+  the intent's creation nor after the TSA time, within `max_tsa_skew_s`.
+  A confirmation is valid if its record parses, its tag is named for the
+  key, its TSA token verifies, and the confirmer's signature verifies at
+  the TSA's time against `allowed_signers`; its issuer must be the
+  reply's.  The policy and address it names record what the confirmer
+  went by and are not judged.  An ID token is checked with `openssl` alone (RSA,
+  RSA-PSS, ECDSA and Ed25519 signatures; the algorithm must suit the
+  key's type); a SAML Response with pysaml2 and `xmlsec1`
+  (`core/samlreply.py`), against metadata naming the one confirmed
+  certificate.  A reply's validity window, long past, is not checked.
+  When everything holds except that no confirmed key verifies the reply,
+  the signature is reported as waiting; it is not valid.  With the Forgejo
+  password method there is nothing to check, and the report says so.
 - **Rows:** separation of duties holds and each required row has a
   distinct valid signer, as in Section 5.
 - **Table:** the Approvals table follows Section 3.5.  On a pull request
@@ -551,7 +735,9 @@ failed check is printed as a failure, never left out (`core/report.py`).
 
 **Rules common to all methods** (`service/auth/base.py`):
 - the login time must lie between the intent's creation less 60 s and now
-  plus 60 s (`[auth] auth_skew_s`);
+  plus 60 s (`[auth] auth_skew_s`, which `check-config` requires to be no
+  larger than the policy's `max_tsa_skew_s`, so that the verifier accepts
+  what the service accepts);
 - the signatures are applied within 2 minutes of the login;
 - a failure is a wrong password or code, an access token typed as a
   password, or a login by someone else (also reported at once).  A login
@@ -569,7 +755,8 @@ failed check is printed as a failure, never left out (`core/report.py`).
   `azp`, `exp` and `nonce` checked, and `auth_time` checked by qms-signer
   itself;
 - optional `require_amr_any` or `require_acr` demand a second factor;
-- the raw ID token and the keys are kept as evidence (Section 3.7).
+- the raw ID token goes into the repository with the signatures (Section
+  3.9), and into the evidence store with the keys (Section 3.7).
 
 **SAML** (`auth/saml.py`, pysaml2 with the `xmlsec1` program):
 - the request has `ForceAuthn="true"` and the ID `_<intent ID>-<16 hex>`,
@@ -591,8 +778,9 @@ failed check is printed as a failure, never left out (`core/report.py`).
   logged in;
 - a Response saying the login was cancelled or refused does not count
   towards the lockout; a badly signed one does;
-- the Response is kept as evidence (Section 3.7).  qms-signer publishes
-  its own metadata at `/auth/saml/metadata`.
+- the Response goes into the repository with the signatures (Section 3.9)
+  and into the evidence store (Section 3.7).  qms-signer publishes its own
+  metadata at `/auth/saml/metadata`.
 
 **Forgejo password** (`auth/forgejo_pw.py`; the policy may forbid it):
 - the form asks for the username (not pre-filled), the password and, if
@@ -625,6 +813,7 @@ The database is SQLite in the state folder (`service/db.py`):
 | `queue` | Jobs from webhooks |
 | `sessions` | Web sessions |
 | `alerts` | What each check last reported |
+| `key_requests` | Each login reply pushed: its key, and whether the key is confirmed, awaited or given up on |
 | `audit` | The audit log |
 
 **The audit log** (`service/audit.py`) has one entry per event, each with
@@ -635,13 +824,15 @@ JSON.  The first entry's previous hash is 64 zeros.  Events:
 `signature.created`, `signature.unverified`, `table.filled`, `push.fail`,
 `push.unconfirmed`, `anomaly.tag_missing`, `anomaly.tag_changed`,
 `anomaly.unsigned_on_main`, `anomaly.table_mismatch`, `anchor`,
-`forgejo.audit`, `backup` and `export`.  `qms-signer audit-verify` checks
+`forgejo.audit`, `backup`, `export`, `login_key.asked`,
+`login_key.confirmed`, `login_key.unconfirmed` and
+`login_key.asked_again`.  `qms-signer audit-verify` checks
 the chain and compares it with every anchor (Section 3.8), so a log
 rewritten before the latest anchor is detected even with its chain
 rebuilt.
 
-The audit log and the evidence store are kept on the server, not in the
-repository, because they hold failed logins and personal data.
+The audit log is kept on the server, not in the repository, because it
+holds failed logins and other personal data.
 
 ## 9. Interfaces
 
@@ -678,7 +869,12 @@ HTTPS, secure.
   from Forgejo's tag list.  The settings check uses a separate read-only
   token (`read:repository`, `read:organization`, `read:user`).
 - **Identity provider:** OIDC discovery, keys and token endpoints; SAML
-  metadata and the HTTP-Redirect and HTTP-POST bindings.
+  metadata and the HTTP-Redirect and HTTP-POST bindings.  The confirmer
+  fetches the discovery document and keys, or the metadata, on its own.
+- **The confirmer's workflow:** started by the bot with Forgejo's
+  workflow-dispatch API, with the inputs `repository` and `reply`.  The
+  bot belongs to a team that may use the Actions unit of the confirmer's
+  repository and nothing else (Section 12, item 13).
 - **TSA:** RFC 3161 requests over HTTP(S); several URLs are tried in turn.
 - **Mail relay:** SMTP, without authentication or STARTTLS.
 
@@ -697,6 +893,9 @@ HTTPS, secure.
 | `qms-signer export` | The archive |
 | `qms-signer backup` | A backup now |
 | `qms-signer unlock` | End a lockout |
+| `qms-signer confirm-keys` | Ask the confirmer again about the keys it could not confirm |
+| `qms-signer verifier-packages` | Download the package files an archive's verifier checks SAML logins with |
+| `qms-confirm` | Confirm the key that signed one login reply (run by the confirmer's workflow) |
 
 `qms-verify` reads the genesis pins from `--pins` or `QMS_VERIFY_PINS`:
 
@@ -728,6 +927,13 @@ is `deploy/config.example.toml`).  Secrets are in separate files.
 | `[audit]` | `anchor_interval_days`, `anchor_only_with_activity` |
 | `[forgejo_audit]` | `interval_days`, `token_file` |
 | `[backup]` | `interval_days`, `folder`, `keep` |
+| `[confirm]` | The confirmer's repository, workflow and account; `retry_after_s`, `give_up_after_s` |
+
+The confirmer has no configuration file.  Its settings are in its
+workflow (`deploy/confirm/confirm.yml`): the forge's address, its
+account, the TSA and the `qms-confirm` command.  Its key and token are
+secrets of its repository, which also holds its copy of each QMS
+repository's genesis pins.
 
 ## 11. Operations and audit tools
 
@@ -747,8 +953,9 @@ is `deploy/config.example.toml`).  Secrets are in separate files.
   each mirror, the configuration and a SHA-256 manifest; `keep` are kept.
   The signing key and the secrets are left out.
 - **Audit pack** (`service/audit_pack.py`): selected by document, pull
-  request, person or dates; each signature in scope with its stored login
-  reply checked again for its signature and its link to the signing; the
+  request, person or dates; each signature in scope with its login
+  checked again as the verifier checks it (Section 6), naming the
+  confirmed key; the
   whole log's chain and anchors; the log extract, as a table and as CSV;
   and the signature report per document.
 - **Archive** (`service/export.py`): every repository, or those named with
@@ -759,7 +966,14 @@ is `deploy/config.example.toml`).  Secrets are in separate files.
   source with PyYAML's pure-Python code, and optionally the container
   image; `README.md` and `VERIFY.md` (how to check by hand); and a SHA-256
   manifest timestamped by the TSA.  No archive is written if the TSA
-  cannot be reached.
+  cannot be reached.  When a repository uses a SAML login, the archive
+  also holds the package files its verifier needs for SAML replies:
+  pysaml2 and everything it depends on, at the versions the service ran,
+  for Linux on x86-64 and ARM, with each file's SHA-256
+  (`service/verifier_packages.py`).  They are downloaded once per
+  installation or upgrade with `qms-signer verifier-packages`, and
+  `VERIFY.md` says how to unpack them, with no network, and what system
+  they were made on.
 
 A backup or settings check that fails is recorded, emailed to QA, and
 tried again after its interval.  An anchor that cannot be made is logged
@@ -807,7 +1021,11 @@ and tried again at each check, without an email.
 
 | Actor | Main control | Residual risk |
 |---|---|---|
-| Service key custodian | Identity-provider evidence bound to the intent (OIDC, SAML); audit log anchored daily; receipts; custodian separate from Forgejo and identity-provider administrators | With the Forgejo method there is no third-party evidence; one person who is both custodian and Forgejo administrator defeats two-person control; where the provider reports only its reply time (Keycloak's SAML), that a password was typed rests on validation |
+| Service key custodian (whoever administers the signing server) | With OIDC and SAML, a signature counts only with the identity provider's signed reply in the repository, bound to the intent and verified with a key the confirmer recorded; the confirmer's key and runner are out of the custodian's reach; the list of login systems is in the signed policy; audit log anchored daily; receipts | With the Forgejo method there is no third-party evidence, so the custodian alone can sign as anyone (the policy can forbid the method); where the provider reports only its reply time (Keycloak's SAML), that a password was typed rests on validation |
+| Service key custodian together with the forge's administrator (or one person who is both) | None: together they hold the service's key and the confirmer's key | They can record a key of their own and sign as anyone.  This is the collaboration of two that 21 CFR 11.200(a)(3) allows for; item 9 of Section 12 keeps the roles apart |
+| Forge administrator alone (holds the confirmer's key) | A confirmation is not a signature: a signature also needs the service's key, a TSA token and a registry entry | They can confirm a key of their own, which signs nothing without the service's key |
+| Identity-provider administrator | Separate from the other two administrators; receipts to the signer and QA | They can log in as anyone, here as in every system that relies on the institution login; the signer's receipt reveals it |
+| A login-system key that was stolen and then withdrawn | Confirmations are made from the keys published at the time | A confirmation is never withdrawn, and the verifier does not know when a key was withdrawn: a reply forged with a stolen key that already has a confirmation verifies.  The forger also needs the service's key.  Recording withdrawals is planned |
 | Forgejo site administrator or organization owner | The check of `main`, the tag check and restore, receipts; the policy can forbid the Forgejo method | Unsigned content, even with a hand-typed table, can sit on `main` for up to 15 minutes before QA is alerted |
 | Anyone with write access (fake status, dropped rows, typed table, registry edit in a pull request, crafted titles) | The status is advisory; `min_roles` and the registry come from `main`; the table must match the signatures; strict record grammar; only service-signed tags count; protected tags | Up to 15 minutes before detection |
 | Stolen Forgejo session | Forced login mapped to the same person; login-source allowlist; token probe; lockout | A session can lead to an email change, a password reset and a Forgejo-method signature; the receipt reveals it |
@@ -817,12 +1035,18 @@ and tried again at each check, without an email.
 
 ## 14. Dependencies
 
-- Python 3.12 or later.  The verifier needs PyYAML only; the service adds
-  Flask, Flask-WTF, Authlib, joserfc, requests, gunicorn and
-  markdown-it-py, and SAML adds pysaml2.  Versions are pinned in
+- Python 3.12 or later.  The verifier needs PyYAML only, plus pysaml2 to
+  check a login made with SAML; the service adds Flask, Flask-WTF,
+  Authlib, joserfc, requests, gunicorn and markdown-it-py, and SAML adds
+  pysaml2.  The confirmer needs what the verifier needs.  Versions are
+  pinned in
   `pyproject.toml` and installed with pip's `--uploaded-prior-to`, so
   indirect dependencies are no newer than the release's date
   (`deploy/README.md`, Step 2).
 - External programs: `git`, `ssh-keygen` (OpenSSH 8.1 or later), `openssl`
-  (3.x), and `xmlsec1` for SAML.
-- Deployment: two systemd units and an nginx site (`deploy/`).
+  (3.x), and `xmlsec1` for SAML (the service, the confirmer and the
+  verifier).
+- Forgejo 17 with Actions, and a Forgejo runner (13.3.0) for the
+  confirmer, with the host executor: the workflow needs no container.
+- Deployment: two systemd units and an nginx site (`deploy/`), and the
+  confirmer's workflow (`deploy/confirm/`).

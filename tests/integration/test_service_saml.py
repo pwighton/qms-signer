@@ -335,10 +335,17 @@ def test_enroll_shows_the_saml_values_for_the_registry(site):
             f'value: "{VALUE["alice"]}"}}') in page
 
 
-def test_the_stored_response_checks_out_in_the_audit_pack(site):
+def test_the_stored_response_checks_out_in_the_audit_pack(
+        site, confirm_logins):
     from qms_signer.service import audit_pack
     h = site
     sign_with(h)
+    state = h.check(1)
+    assert (state.signed, state.waiting) == (0, 1)
+    [out] = confirm_logins(h)
+    assert out.tag.startswith("loginkey/saml/")
+    state = h.check(1)
+    assert (state.signed, state.waiting) == (1, 0)
     pack = audit_pack.build(h.svc, h.svc.connect(), FULL,
                             audit_pack.Selection(doc="SOP-002"), [])
     [s] = pack.signatures

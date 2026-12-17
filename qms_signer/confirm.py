@@ -211,9 +211,8 @@ def confirm(repo, branch_ref, pins, reply_sha256, key_file, tsa_urls, *,
     name = loginkeys.tag_name(ev.method, loginkeys.key_sha256(der))
     ref = f"refs/tags/{name}"
     if repo.ref(ref):
-        found = loginkeys.read(
-            repo, ref, config.allowed_signers, config.tsa_roots,
-            lambda blob: trust.allows(loginkeys.POLICY_PATH, blob))
+        found = loginkeys.read(repo, ref, config.allowed_signers,
+                               config.tsa_roots)
         if found.valid:
             return Outcome(name, False, issuer, key_id)
         raise ConfirmError(f"{name} exists but does not check out ("
