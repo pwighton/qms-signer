@@ -1,13 +1,14 @@
 # The qms-signer demo
 
-Status: milestone M7.  People sign with the institution login: on the
-signing page they tick the rows and click "Sign the ticked rows", then
-"Login (OIDC)" or "Login (SAML)", and Keycloak asks for their password
-again even though they are logged in.  The walkthrough, `DEMO.md`, comes in
-D3; until then `tests/e2e/test_demo_scenarios.py` follows its Scenarios 1
-and 2, with Bob signing by SAML.  The "Forgejo password" method is tested
-with local Forgejo accounts (`tests/e2e/test_m4_password.py`, native mode
-only).
+`DEMO.md` is the walkthrough: four scenarios, from the first release to
+the auditor's view, with what to click and what to expect.  This file says
+how to run the demo and what it is made of.
+
+People sign with the institution login: on the signing page they tick the
+rows and click "Sign the ticked rows", then "Login (OIDC)" or "Login
+(SAML)", and Keycloak asks for their password again even though they are
+logged in.  The "Forgejo password" method is tested with local Forgejo
+accounts (`tests/e2e/test_m4_password.py`, native mode only).
 
 What you get: a Forgejo with the obs-qms repository, whose `main` holds
 only the `.qms/` files (the genesis commit), and pull request #1, "First
@@ -67,9 +68,28 @@ http://mail.localhost:8025; Keycloak at http://keycloak.localhost:8080.
 
 After changing the code, `docker compose up -d --build` rebuilds the image.
 
-The checks of D1, M3 and D2 run from the qms-signer folder.  The D2
-scenarios sign and merge, so run them on a fresh demo (`docker compose
-down -v`, then `up -d --build`, and wait for setup):
+`scripts/` holds the helpers (each says more in its first lines):
+
+| Script | What it does |
+|---|---|
+| `reset.sh` | Deletes the demo and starts a fresh one |
+| `smoke.sh` | Runs the end-to-end tests against the demo; `--fresh` resets it first |
+| `verify.sh` | Runs `qms-verify` on a fresh clone of the repository |
+| `tamper-force-merge.sh` | As the site administrator, merges an unsigned change into `main` |
+| `tamper-revert.sh` | As Carol, opens the pull request that undoes it |
+| `tamper-delete-tag.sh` | As the site administrator, deletes a signature tag |
+
+They act on the compose demo, or on native mode with `QMS_DEMO=native`.
+
+The end-to-end tests follow the walkthrough.  They sign and merge, so they
+need a fresh demo, and they need the development installation
+(`../README.md`, Tests):
+
+```
+scripts/smoke.sh --fresh
+```
+
+This is the same as `reset.sh` followed by, from the qms-signer folder:
 
 ```
 docker compose -f demo/docker-compose.yml cp setup:/state/pins.toml /tmp/pins.toml
@@ -77,7 +97,7 @@ QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
     .venv/bin/python -m pytest -q tests/e2e -m demo
 ```
 
-The scenarios verify the result on this machine, and Bob signs by SAML,
+The tests verify the result on this machine, and Bob signs by SAML,
 so the `xmlsec1` program must be installed here (`sudo apt install xmlsec1`
 on Debian or Ubuntu); without it they stop before anything is signed.
 

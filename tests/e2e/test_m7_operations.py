@@ -22,6 +22,7 @@ from qms_signer.service import export
 
 from tests.support.demo_env import (FORGEJO, MAILPIT, MODE, REPO,
                                     needs_demo, signer_cli)
+from tests.support.scenario import demo_script
 
 pytestmark = needs_demo
 
@@ -172,3 +173,13 @@ def test_the_archive_checks_out_and_its_verifier_runs(tmp_path):
     run = subprocess.run(command, env=env, capture_output=True, text=True)
     assert run.returncode == 1
     assert "checking a SAML login needs the pysaml2 library" in run.stdout
+
+
+def test_the_signature_report_from_a_fresh_clone():
+    """The walkthrough's Scenario 4, step 1 (demo/scripts/verify.sh):
+    SOP-002 at revision 2, which Dave approved in Bob's place."""
+    out = demo_script("verify.sh", "report", "origin/main", "--doc",
+                      "SOP-002")
+    assert "| Result | OK (1 of 1 documents complete) |" in out
+    assert "| Approver | Dave Lee (p-dave) | Approval |" in out
+    assert out.count("- pass: login") == 3
