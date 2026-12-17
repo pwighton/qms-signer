@@ -77,6 +77,10 @@ QMS_DEMO=compose QMS_DEMO_PINS=/tmp/pins.toml \
     .venv/bin/python -m pytest -q tests/e2e -m demo
 ```
 
+The scenarios verify the result on this machine, and Bob signs by SAML,
+so the `xmlsec1` program must be installed here (`sudo apt install xmlsec1`
+on Debian or Ubuntu); without it they stop before anything is signed.
+
 Four of them click through in Chromium; for those, install the browser
 extra and Chromium once (`README.md`, Tests), or they are skipped.
 

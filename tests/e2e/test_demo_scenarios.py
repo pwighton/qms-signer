@@ -42,6 +42,13 @@ KEYCLOAK_IDS = {"alice": "0a11ce00-0000-4000-8000-000000000001",
 
 @pytest.fixture(scope="module")
 def admin():
+    # Bob signs by SAML, and these tests run qms-verify here, which checks a
+    # SAML login with xmlsec1.  Said before anything is signed, so the demo
+    # stays fresh.
+    from tests.support.fake_saml import xmlsec_binary
+    if not xmlsec_binary():
+        pytest.fail("these tests verify SAML logins on this machine: "
+                    "install xmlsec1 (or set QMS_XMLSEC1) and run again")
     return Admin(FORGEJO, (os.environ.get("QMS_ADMIN_USER", "qms-admin"),
                            os.environ.get("QMS_ADMIN_PASSWORD",
                                           "qms-admin-demo")))
