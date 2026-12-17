@@ -88,7 +88,8 @@ def receipt(notifier, to, cc, *, person_name, pull_url, intent_id, rows):
         rev = f", revision {r.revision}" if r.revision else ""
         lines.append(f"- {r.document} {r.title}{rev}: {r.role} "
                      f"({r.meaning}), {r.gen_time:%Y-%m-%d %H:%M:%S} UTC")
-    lines += ["", f"Pull request: {pull_url}", f"Intent: {intent_id}", "",
+    lines += ["", f"Pull request: {pull_url}",
+              f"Audit trail (intent): {intent_id}", "",
               "If you did not sign these, tell QA and IT security at once."]
     return notifier.send(list(to) + list(cc),
                          f"qms-signer: receipt for {len(rows)} signature"
